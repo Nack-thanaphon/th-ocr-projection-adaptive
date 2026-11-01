@@ -1,0 +1,166 @@
+[
+  {
+    "control": {
+      "companyTaxNo": "0105523002118",
+      "companyEnglishName": "DKSH (Thailand) Limited",
+      "docType": "0",
+      "declNo": "A0020680501829",
+      "refNo": "DAYV000050825",
+      "arrivalDate": "2025-05-02",
+      "originCountry": "CHINA",
+      "houseBillOfLading": "YMJAN755278330_02",
+      "invoiceList": "1137192367 26/02/2568",
+      "proforma": "False",
+      "invoiceListPageEnd": null,
+      "masterBillOfLading": null,
+      "loadPort": "2801",
+      "releasePort": "0145"
+    },
+    "item": [
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85102000",
+        "statCode": "000",
+        "cifBaht": "82,141.88",
+        "quantity": "150.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN MULTI MGK3411 BlkVlbGrn BOX MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85102000",
+        "statCode": "000",
+        "cifBaht": "157,058.08",
+        "quantity": "150.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN MULTI MGK5440 BLK/GREY BOX MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "39,660.93",
+        "quantity": "60.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN XT5100 BLKSPCGRY BOX MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "86,346.82",
+        "quantity": "108.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER 300BT BLK/VTGRN BOX EURO",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "25,701.33",
+        "quantity": "30.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER 310BT BLK/BLU BOX EURO",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85109000",
+        "statCode": "000",
+        "cifBaht": "272,327.67",
+        "quantity": "320.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN MALHRREMKP 94M SILV BLISTER MN1",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "DE"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "160,801.38",
+        "quantity": "90.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER 61-B4500cs BLU EURO",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "DE"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "173,115.14",
+        "quantity": "60.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER 71-S7200cc SILV MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "DE"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "190,601.27",
+        "quantity": "204.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER M1012 BLK BOX ASEAN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85101000",
+        "statCode": "000",
+        "cifBaht": "401,526.76",
+        "quantity": "60.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN SHAVER 9527s SILV BOX EURO",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "DE"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85102000",
+        "statCode": "000",
+        "cifBaht": "59,142.15",
+        "quantity": "108.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN BEARD BT3410 BLK/GREY BOX MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      },
+      {
+        "invoiceNo": "1137192367",
+        "invoiceDate": "2025-02-26",
+        "tariffCode": "85102000",
+        "statCode": "000",
+        "cifBaht": "69,637.44",
+        "quantity": "90.000",
+        "quantityUnit": "C62",
+        "englishDescriptionOfGoods": "BRAUN BEARD BT5420 BLK/BLK BOX MN",
+        "brandName": "BRAUN",
+        "itemOriginCountryCode": "CN"
+      }
+    ]
+  }
+]

@@ -1,0 +1,140 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_URL ?? ""; // "" => proxied via next rewrites
+const METHODS = ["original", "symmetric", "asymmetric", "adaptive"] as const;
+type Method = (typeof METHODS)[number];
+const COLORS: Record<Method, string> = { original: "#005aff", symmetric: "#00a0ff", asymmetric: "#c800c8", adaptive: "#00aa00" };
+type Box = [number, number, number, number];
+interface Sample { index: number; id: string; category: string; text: string }
+interface Result { method: Method; params: Record<string, number>; box: Box; crop: string; hyp: string; cer: number | null }
+interface RunResp { base_box: Box; width: number; height: number; image: string | null; results: Result[] }
+
+function Overlay({ src, w, h, base, boxes }: { src: string; w: number; h: number; base: Box; boxes: Result[] }) {
+  return (
+    <div className="stage">
+      <img src={src} alt="input" />
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none">
+        <rect x={base[0]} y={base[1]} width={base[2]} height={base[3]} fill="none" stroke="#ff3b3b" strokeDasharray="6 4" strokeWidth={Math.max(1, w / 600)} />
+        {boxes.map((r) => (
+          <rect key={r.method} x={r.box[0]} y={r.box[1]} width={r.box[2]} height={r.box[3]} fill="none"
+            stroke={COLORS[r.method]} strokeWidth={Math.max(2, w / 400)} />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function ResultCard({ r, best }: { r: Result; best: boolean }) {
+  return (
+    <div className={`card ${best ? "best" : ""}`} style={{ borderTop: `4px solid ${COLORS[r.method]}` }}>
+      <b>{r.method}</b> <span className="muted">{JSON.stringify(r.params)} box={r.box.join(",")}</span>
+      <div style={{ marginTop: 8 }}><img src={r.crop} alt="crop" /></div>
+      <pre>{r.hyp || "(empty)"}</pre>
+      {r.cer !== null && <div className="cer">CER {r.cer.toFixed(3)}</div>}
+    </div>
+  );
+}
+
+export default function Page() {
+  const [mode, setMode] = useState<"Single" | "Compare">("Compare");
+  const [source, setSource] = useState<"Dataset" | "Upload">("Dataset");
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [file, setFile] = useState<File | null>(null);
+  const [img, setImg] = useState<string>("");
+  const [method, setMethod] = useState<Method>("adaptive");
+  const [r, setR] = useState(0.1), [rt, setRt] = useState(0.2), [rb, setRb] = useState(0.1), [alpha, setAlpha] = useState(0.5);
+  const [gt, setGt] = useState("");
+  const [resp, setResp] = useState<RunResp | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const seq = useRef(0);
+
+  useEffect(() => {
+    fetch(`${API}/api/samples`).then((x) => x.json()).then(setSamples).catch((e) => setErr(String(e)));
+    fetch(`${API}/api/health`).then((x) => x.json()).then((h) => setAlpha(h.default_alpha)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (source !== "Dataset" || !samples.length) return;
+    fetch(`${API}/api/samples/${idx}`).then((x) => x.json()).then((s) => { setImg(s.image); setGt(s.gt); });
+  }, [idx, source, samples.length]);
+
+  useEffect(() => {
+    if (source !== "Upload" || !file) return;
+    const u = URL.createObjectURL(file); setImg(u); setGt("");
+    return () => URL.revokeObjectURL(u);
+  }, [file, source]);
+
+  const run = useCallback(async () => {
+    if (source === "Upload" && !file) return;
+    const my = ++seq.current;
+    const fd = new FormData();
+    fd.append("sample_index", String(idx)); fd.append("method", method); fd.append("compare", String(mode === "Compare"));
+    fd.append("r", String(r)); fd.append("rt", String(rt)); fd.append("rb", String(rb)); fd.append("alpha", String(alpha));
+    fd.append("gt", gt);
+    if (source === "Upload" && file) fd.append("file", file);
+    setBusy(true); setErr("");
+    try {
+      const x = await fetch(`${API}/api/run`, { method: "POST", body: fd });
+      if (!x.ok) throw new Error(await x.text());
+      const j: RunResp = await x.json();
+      if (my === seq.current) setResp(j);
+    } catch (e) { if (my === seq.current) setErr(String(e)); }
+    finally { if (my === seq.current) setBusy(false); }
+  }, [source, file, idx, method, mode, r, rt, rb, alpha, gt]);
+
+  useEffect(() => { const t = setTimeout(run, 300); return () => clearTimeout(t); }, [run]);
+
+  const cers = resp?.results.map((x) => x.cer).filter((c): c is number => c !== null) ?? [];
+  const best = cers.length ? Math.min(...cers) : null;
+  const slider = (name: string, v: number, set: (n: number) => void, max: number) => (
+    <><label>{name}: <b>{v.toFixed(2)}</b></label>
+      <input type="range" min={0} max={max} step={0.01} value={v} onChange={(e) => set(+e.target.value)} /></>
+  );
+
+  return (
+    <div className="wrap">
+      <aside className="side">
+        <h3 style={{ marginTop: 0 }}>🔤 TBR Playground</h3>
+        <label>โหมด / Mode</label>
+        <div className="seg">{(["Single", "Compare"] as const).map((m) =>
+          <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{m}</button>)}</div>
+        <label>แหล่งภาพ / Source</label>
+        <div className="seg">{(["Dataset", "Upload"] as const).map((m) =>
+          <button key={m} className={source === m ? "on" : ""} onClick={() => setSource(m)}>{m}</button>)}</div>
+        {source === "Dataset" ? (<>
+          <label>Line ({samples.length})</label>
+          <select value={idx} onChange={(e) => setIdx(+e.target.value)}>
+            {samples.map((s) => <option key={s.index} value={s.index}>{s.id} · {s.category} · {s.text.slice(0, 24)}</option>)}
+          </select></>) : (<>
+          <label>Upload image</label>
+          <input type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <div className="muted">กรอบเริ่มต้นหาอัตโนมัติจากหมึก</div></>)}
+        {mode === "Single" && (<><label>Method</label>
+          <select value={method} onChange={(e) => setMethod(e.target.value as Method)}>
+            {METHODS.map((m) => <option key={m}>{m}</option>)}</select></>)}
+        <h4>พารามิเตอร์ / Params</h4>
+        {slider("symmetric r", r, setR, 0.6)}
+        {slider("asymmetric rt (top)", rt, setRt, 0.8)}
+        {slider("asymmetric rb (bottom)", rb, setRb, 0.8)}
+        {slider("adaptive α", alpha, setAlpha, 1)}
+        <label>GT text (optional → CER)</label>
+        <textarea rows={3} value={gt} onChange={(e) => setGt(e.target.value)} />
+        <div className="muted" style={{ marginTop: 8 }}>{busy ? "⏳ running OCR…" : "✓ ready"}</div>
+      </aside>
+      <main className="main">
+        {err && <pre style={{ color: "#ff7b72" }}>{err}</pre>}
+        {!img && <p>เลือก sample หรืออัปโหลดรูป</p>}
+        {img && resp && (<>
+          <Overlay src={resp.image ?? img} w={resp.width} h={resp.height} base={resp.base_box} boxes={resp.results} />
+          <p className="muted">แดงประ = กรอบเริ่มต้น · {METHODS.map((m) => <span key={m} style={{ color: COLORS[m], marginRight: 8 }}>■ {m}</span>)}</p>
+          {mode === "Single"
+            ? <div style={{ maxWidth: 700 }}><ResultCard r={resp.results[0]} best={false} /></div>
+            : <div className="grid">{resp.results.map((x) => <ResultCard key={x.method} r={x} best={x.cer !== null && x.cer === best} />)}</div>}
+        </>)}
+      </main>
+    </div>
+  );
+}

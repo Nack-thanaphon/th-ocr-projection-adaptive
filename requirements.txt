@@ -1,0 +1,7 @@
+opencv-python-headless
+numpy
+pillow
+pytesseract
+huggingface_hub
+streamlit
+easyocr  # CRAFT detector (scripts/craft_boxes.py; install with --no-deps + pyclipper shapely scikit-image python-bidi)

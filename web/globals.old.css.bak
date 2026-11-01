@@ -1,0 +1,10 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#0f1115;color:#e6e6e6}
+.wrap{display:flex;min-height:100vh}.side{width:300px;padding:16px;background:#171a21;border-right:1px solid #2a2f3a;flex-shrink:0}
+.main{flex:1;padding:20px;overflow:auto}label{display:block;font-size:13px;margin:12px 0 4px;color:#aab}
+select,textarea,input[type=file]{width:100%;background:#0f1115;color:#eee;border:1px solid #333;border-radius:6px;padding:6px}
+input[type=range]{width:100%}.seg{display:flex;gap:4px}.seg button{flex:1;padding:6px;border-radius:6px;border:1px solid #333;background:#0f1115;color:#ccc;cursor:pointer}
+.seg button.on{background:#2f6feb;color:#fff;border-color:#2f6feb}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{background:#171a21;border:1px solid #2a2f3a;border-radius:8px;padding:10px}.card img{max-width:100%;background:#fff}
+pre{white-space:pre-wrap;background:#0b0d10;padding:8px;border-radius:6px;font-size:14px;min-height:2em}
+.cer{font-size:22px;font-weight:700}.best{outline:2px solid #2ea043}.stage{position:relative;display:inline-block;max-width:100%}
+.stage img{display:block;max-width:100%}.stage svg{position:absolute;inset:0;width:100%;height:100%}.muted{color:#889;font-size:12px}
