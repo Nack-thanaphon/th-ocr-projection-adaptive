@@ -1,0 +1,14 @@
+.venv
+.git
+.env
+.cache
+out
+**/__pycache__
+*.pyc
+web
+playground_streamlit
+scripts
+models
+*.bak
+**/*.bak
+.DS_Store

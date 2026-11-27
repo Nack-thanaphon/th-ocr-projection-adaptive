@@ -1,6 +1,6 @@
 """Full-page mode: upload page (image/PDF p1) -> CRAFT boxes -> Extract (OCR per box) -> match vs Expected.
 No auto OCR: each step is an explicit POST from a button."""
-import base64, hashlib, json, time
+import base64, hashlib, json, os, time
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -13,6 +13,8 @@ from pydantic import BaseModel
 
 from tbr.config import CFG
 from tbr.eval.cer import cer
+from tbr.methods import METHODS
+from tbr.methods.adaptive import binarize_ink
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "data/samples/dksh"
@@ -23,7 +25,9 @@ PAGES: dict[str, np.ndarray] = {}  # page_id -> BGR image (in-memory)
 @lru_cache
 def detector():
     import easyocr
-    return easyocr.Reader(["th", "en"], gpu=False, recognizer=False, verbose=False)
+    model_dir = os.getenv("EASYOCR_MODEL_DIR")
+    options = {"model_storage_directory": model_dir} if model_dir else {}
+    return easyocr.Reader(["th", "en"], gpu=False, recognizer=False, verbose=False, **options)
 
 
 def flatten(obj, path=""):
@@ -104,6 +108,108 @@ def detect(page_id: str = Form(...), text_threshold: float = Form(0.7), low_text
         boxes.append([x0, y0, min(W, int(max(xs))) - x0, min(H, int(max(ys))) - y0])
     boxes.sort(key=lambda b: (round((b[1] + b[3] / 2) / 15), b[0]))  # reading order
     return {"boxes": boxes, "ms": ms, "detector": "CRAFT (easyocr craft_mlt_25k)"}
+
+
+@router.post("/compare")
+async def compare(page_id: str | None = Form(None), alpha: float = Form(0.3),
+                 file: UploadFile | None = File(None)):
+    """Compare full-page CRAFT boxes with projection boxes refined by adaptive padding."""
+    if file is not None:
+        img = load_upload(await file.read(), file.filename or "")
+    else:
+        img = PAGES.get(page_id or "")
+    if img is None:
+        raise HTTPException(404, "page expired — upload again")
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape
+
+    craft_boxes = []
+    craft_error = None
+    started = time.perf_counter()
+    try:
+        scale = min(1.0, 1280 / max(height, width))
+        detection_image = img if scale == 1.0 else cv2.resize(
+            img, (round(width * scale), round(height * scale)), interpolation=cv2.INTER_AREA
+        )
+        horizontal, free = detector().detect(detection_image, text_threshold=0.7, low_text=0.4,
+                                             link_threshold=0.4, width_ths=0.5, canvas_size=1280)
+        for x0, x1, y0, y1 in horizontal[0]:
+            x0, x1 = max(0, round(x0 / scale)), min(width, round(x1 / scale))
+            y0, y1 = max(0, round(y0 / scale)), min(height, round(y1 / scale))
+            if x1 - x0 > 2 and y1 - y0 > 2:
+                craft_boxes.append([x0, y0, x1 - x0, y1 - y0])
+        for polygon in free[0]:
+            points = np.asarray(polygon)
+            x0, y0 = np.maximum(np.rint(points.min(axis=0) / scale).astype(int), [0, 0])
+            x1, y1 = np.minimum(np.rint(points.max(axis=0) / scale).astype(int), [width, height])
+            if x1 - x0 > 2 and y1 - y0 > 2:
+                craft_boxes.append([int(x0), int(y0), int(x1 - x0), int(y1 - y0)])
+        craft_boxes.sort(key=lambda box: (round((box[1] + box[3] / 2) / 15), box[0]))
+    except Exception as exc:
+        craft_error = f"CRAFT ใช้งานไม่ได้: {type(exc).__name__}"
+    craft_ms = round((time.perf_counter() - started) * 1000, 1)
+
+    started = time.perf_counter()
+    ink = binarize_ink(gray) > 0
+    row_ink = ink.sum(axis=1)
+    active = row_ink > 0.05 * max(1, int(row_ink.max()))
+    runs = []
+    run_start = None
+    for y, is_active in enumerate([*active, False]):
+        if is_active and run_start is None:
+            run_start = y
+        elif not is_active and run_start is not None:
+            runs.append((run_start, y))
+            run_start = None
+    median_height = float(np.median([bottom - top for top, bottom in runs])) if runs else 0
+    projection_boxes = []
+    for top, bottom in runs:
+        if bottom - top < 0.3 * median_height:
+            continue
+        columns = np.flatnonzero(ink[top:bottom].any(axis=0))
+        if columns.size:
+            projection_boxes.append([int(columns[0]), top, int(columns[-1] - columns[0] + 1), bottom - top])
+    neighbors = [tuple(box) for box in projection_boxes]
+    refined = [list(map(int, METHODS["adaptive"](tuple(box), height, gray=gray,
+                                                  neighbors=neighbors, alpha=alpha)))
+               for box in projection_boxes]
+    projection_ms = round((time.perf_counter() - started) * 1000, 1)
+
+    def recognize_boxes(boxes, language):
+        def recognize(box):
+            x, y, w, h = box
+            pad = max(2, round(h * 0.15))
+            crop = gray[max(0, y - pad):min(height, y + h + pad),
+                        max(0, x - pad):min(width, x + w + pad)]
+            started_at = time.perf_counter()
+            try:
+                text = pytesseract.image_to_string(
+                    crop, lang=language, config=f"--psm 7 --oem {CFG.oem}"
+                ).strip()
+                return {"text": " ".join(text.split()),
+                        "ms": round((time.perf_counter() - started_at) * 1000, 1)}
+            except Exception as exc:
+                return {"text": "", "ms": round((time.perf_counter() - started_at) * 1000, 1),
+                        "error": type(exc).__name__}
+
+        started_at = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            rows = list(executor.map(recognize, boxes))
+        return {"rows": rows, "total_ms": round((time.perf_counter() - started_at) * 1000, 1),
+                "mean_ms": round(sum(row["ms"] for row in rows) / max(1, len(rows)), 1),
+                "error": next((row["error"] for row in rows if row.get("error")), None)}
+
+    craft_ocr = {language: recognize_boxes(craft_boxes, language) for language in ("tha", "tha+eng")}
+    projection_ocr = {language: recognize_boxes(refined, language) for language in ("tha", "tha+eng")}
+    return {
+        "image": b64(img), "width": width, "height": height,
+        "name": (file.filename or "เอกสารที่อัปโหลด") if file is not None else "เอกสารที่อัปโหลด",
+        "craft": {"label": "CRAFT", "boxes": craft_boxes, "ms": craft_ms,
+                  "error": craft_error, "ocr": craft_ocr},
+        "projection_adaptive": {"label": f"Projection + Adaptive (α={alpha:.2f})",
+                                "boxes": refined, "projection_boxes": projection_boxes,
+                                "ms": projection_ms, "error": None, "ocr": projection_ocr},
+    }
 
 
 def tess(img):

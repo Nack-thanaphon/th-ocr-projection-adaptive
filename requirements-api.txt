@@ -9,3 +9,5 @@ uvicorn[standard]
 python-multipart
 python-dotenv
 requests
+easyocr==1.7.2
+pymupdf

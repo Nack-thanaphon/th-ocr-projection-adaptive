@@ -1,348 +1,156 @@
 "use client";
-import { fmtMs } from "@/lib/fmt-ms";
-import { cer as calcCer } from "@/lib/cer";
-import { asymmetricBox, originalBox, symmetricBox, type Box } from "@/lib/boxes";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScanText, Database, Upload, SlidersHorizontal, Loader2, CheckCircle2, Trophy, AlertCircle, ImageIcon, Layers, Download, Table2, FileText, ChevronDown, ChevronRight, Cpu, Timer, Play } from "lucide-react";
-import { toPng } from "html-to-image";
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
-import { Input, Textarea } from "@/components/ui/input";
-import { Slider } from "@/components/ui/slider";
-import { WinnerSummary } from "@/components/winner-summary";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const API = process.env.NEXT_PUBLIC_API_URL ?? ""; // "" => same-origin /api/*, key added server-side by middleware
-const METHODS = ["original", "symmetric", "asymmetric", "adaptive"] as const;
-type Method = (typeof METHODS)[number];
-const COLORS: Record<Method, string> = { original: "#005aff", symmetric: "#00a0ff", asymmetric: "#c800c8", adaptive: "#00aa00" };
-const METHOD_TH: Record<Method, string> = { original: "Original (กรอบเดิม)", symmetric: "Symmetric", asymmetric: "Asymmetric", adaptive: "Adaptive" };
-interface Sample { index: number; id: string; category: string; text: string }
-type Engine = "tesseract";
-interface EngRes { engine: Engine; model: string | null; hyp: string; ms: number; cer: number | null; error?: string }
-interface Result { method: Method; params: Record<string, number>; box: Box; crop: string; hyp: string; cer: number | null; ms: number; engines: EngRes[] }
-const EngIcon = ({ e }: { e: Engine }) => <Cpu className="h-3.5 w-3.5" />;
-const engName = (e: EngRes) => "Tesseract";
-interface RunResp { base_box: Box; width: number; height: number; image: string | null; results: Result[] }
-interface PreviewBox { method: Method; params: Record<string, number>; box: Box; crop?: string }
+import { useState } from "react";
+import { AlertCircle, CheckCircle2, Cpu, FileImage, FileText, Loader2, ScanText, Upload } from "lucide-react";
 
-const DASH: Record<Method | "base", string | undefined> = {
-  base: "5 3",
-  original: undefined,
-  symmetric: "4 2",
-  asymmetric: "6 2 1 2",
-  adaptive: undefined,
-};
+type OcrRow = { text: string; ms: number; error?: string };
+type OcrRun = { rows: OcrRow[]; total_ms: number; mean_ms: number; error: string | null };
+type Detector = { label: string; boxes: number[][]; ms: number; error: string | null; ocr: Record<"tha" | "tha+eng", OcrRun> };
+type CompareResult = { image: string; width: number; height: number; name: string; craft: Detector; projection_adaptive: Detector };
 
-function Overlay({ src, w, h, base, boxes }: { src: string; w: number; h: number; base: Box; boxes: { method: Method; box: Box }[] }) {
-  const sw = Math.max(0.8, w / 900);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseOcrRun(value: unknown): OcrRun {
+  if (!isRecord(value) || !Array.isArray(value.rows) || typeof value.total_ms !== "number" ||
+      typeof value.mean_ms !== "number" || !(typeof value.error === "string" || value.error === null)) {
+    throw new Error("รูปแบบผล OCR ไม่ถูกต้อง");
+  }
+  const rows = value.rows.map((row): OcrRow => {
+    if (!isRecord(row) || typeof row.text !== "string" || typeof row.ms !== "number" ||
+        !(row.error === undefined || typeof row.error === "string")) throw new Error("รูปแบบผล OCR ต่อกล่องไม่ถูกต้อง");
+    return { text: row.text, ms: row.ms, ...(typeof row.error === "string" ? { error: row.error } : {}) };
+  });
+  return { rows, total_ms: value.total_ms, mean_ms: value.mean_ms, error: value.error };
+}
+
+function parseDetector(value: unknown): Detector {
+  if (!isRecord(value) || typeof value.label !== "string" || typeof value.ms !== "number" ||
+      !(typeof value.error === "string" || value.error === null) || !Array.isArray(value.boxes) || !isRecord(value.ocr)) {
+    throw new Error("รูปแบบผลตรวจจับกรอบไม่ถูกต้อง");
+  }
+  const boxes = value.boxes.map((box): number[] => {
+    if (!Array.isArray(box) || box.length !== 4 || !box.every((coordinate) => typeof coordinate === "number")) {
+      throw new Error("พิกัดกรอบข้อความไม่ถูกต้อง");
+    }
+    return box;
+  });
+  return {
+    label: value.label, boxes, ms: value.ms, error: value.error,
+    ocr: { tha: parseOcrRun(value.ocr.tha), "tha+eng": parseOcrRun(value.ocr["tha+eng"]) },
+  };
+}
+
+function parseCompareResult(value: unknown): CompareResult {
+  if (!isRecord(value) || typeof value.image !== "string" || typeof value.width !== "number" ||
+      typeof value.height !== "number" || typeof value.name !== "string") {
+    throw new Error("รูปแบบผลเปรียบเทียบไม่ถูกต้อง");
+  }
+  return { image: value.image, width: value.width, height: value.height, name: value.name,
+    craft: parseDetector(value.craft), projection_adaptive: parseDetector(value.projection_adaptive) };
+}
+
+const COLORS = { craft: "#2563eb", projection: "#16a34a" };
+
+function DocumentPreview({ data, showCraft, showProjection }: { data: CompareResult; showCraft: boolean; showProjection: boolean }) {
+  const stroke = Math.max(4, data.width / 350);
   return (
-    <div className="relative w-full overflow-hidden rounded-lg border bg-[repeating-conic-gradient(#f4f4f5_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
-      <img src={src} alt="input" className="block w-full" />
-      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full pointer-events-none">
-        <rect x={base[0]} y={base[1]} width={base[2]} height={base[3]} fill="none" stroke="#ff3b3b" strokeDasharray={DASH.base} strokeWidth={sw} />
-        {boxes.map((r) => (
-          <rect key={r.method} x={r.box[0]} y={r.box[1]} width={r.box[2]} height={r.box[3]} fill="none"
-            stroke={COLORS[r.method]} strokeDasharray={DASH[r.method]} strokeWidth={sw} />
-        ))}
+    <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+      <img src={data.image} alt="เอกสารที่อัปโหลด" className="block max-h-[65vh] max-w-full object-contain" />
+      <svg viewBox={`0 0 ${data.width} ${data.height}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+        {showCraft && data.craft.boxes.map(([x, y, w, h], i) => <rect key={`c-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.craft} strokeWidth={stroke} />)}
+        {showProjection && data.projection_adaptive.boxes.map(([x, y, w, h], i) => <rect key={`p-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.projection} strokeWidth={stroke} strokeDasharray={`${stroke * 3} ${stroke * 1.5}`} />)}
       </svg>
     </div>
   );
 }
 
-function ResultCard({ r, best }: { r: Result; best: boolean }) {
+function MethodResults({ detector, title, color }: { detector: Detector; title: string; color: string }) {
   return (
-    <Card className={best ? "ring-2 ring-emerald-500" : ""}>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="flex items-center gap-2 capitalize">
-          <span className="h-3 w-3 rounded-full" style={{ background: COLORS[r.method] }} />{r.method}
-        </CardTitle>
-        <div className="flex items-center gap-1.5">
-          {best && <Badge className="border-emerald-200 bg-emerald-50 text-emerald-700"><Trophy className="h-3 w-3" />ดีที่สุด</Badge>}
+    <section className="rounded-xl border border-slate-200 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+        <h3 className="flex items-center gap-2 font-semibold"><span className="h-3 w-3 rounded-sm" style={{ background: color }} />{title}</h3>
+        <div className="flex flex-wrap gap-2 text-xs text-slate-600">
+          <span className="rounded-md bg-slate-100 px-2 py-1">{detector.boxes.length} กล่อง</span>
+          <span className="rounded-md bg-slate-100 px-2 py-1">ตรวจจับ {detector.ms.toFixed(1)} ms</span>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <p className="font-mono text-xs text-muted-foreground">{Object.entries(r.params).map(([k, v]) => `${k}=${v}`).join("  ")}</p>
-        <div className="rounded-md border bg-muted/50 p-2"><img src={r.crop} alt="crop" className="max-h-28 w-auto" /></div>
-        {r.engines.map((e) => (
-          <div key={e.engine} className="space-y-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground"><EngIcon e={e.engine} /><span className="font-medium text-foreground">{engName(e)}</span>
-              <Badge className="font-mono"><Timer className="h-3 w-3" />{fmtMs(e.ms)}</Badge>{e.cer !== null && <Badge className="font-mono">CER {e.cer.toFixed(3)}</Badge>}</div>
-            <div className="rounded-md bg-muted px-3 py-2 text-base leading-relaxed">{e.error ? <span className="text-sm text-red-600">{e.error}</span> : e.hyp || <span className="text-muted-foreground italic">(ว่าง)</span>}</div>
-          </div>))}
-      </CardContent>
-    </Card>
+      </div>
+      {detector.error && <p className="m-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">{detector.error}</p>}
+      <div className="grid gap-3 p-4 md:grid-cols-2">
+        {(["tha", "tha+eng"] as const).map((language) => {
+          const run = detector.ocr[language];
+          const recognized = run.rows.filter((row) => row.text).length;
+          return <div key={language} className="rounded-lg bg-slate-50 p-3">
+            <div className="flex items-center justify-between gap-2"><h4 className="font-medium">Tesseract · {language}</h4><span className="text-xs text-slate-500">OCR {run.total_ms.toFixed(0)} ms · เฉลี่ย {run.mean_ms.toFixed(1)} ms/กล่อง</span></div>
+            {run.error && <p className="mt-2 text-xs text-amber-700">บางกล่อง OCR ไม่สำเร็จ ({run.error})</p>}
+            <p className="mt-1 text-xs text-slate-500">อ่านข้อความได้ {recognized}/{run.rows.length} กล่อง</p>
+            <details className="mt-2">
+              <summary className="cursor-pointer text-sm font-medium text-blue-700">ดูข้อความแยกตามกล่อง</summary>
+              <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+                {run.rows.map((row, i) => <div key={i} className="grid grid-cols-[2rem_1fr] gap-2 rounded bg-white px-2 py-1.5 text-sm"><span className="font-mono text-xs text-slate-400">{i + 1}</span><span className="break-words">{row.error ? <span className="text-amber-700">อ่านไม่สำเร็จ ({row.error})</span> : row.text || <span className="italic text-slate-400">ไม่พบข้อความ</span>}</span></div>)}
+                {!run.rows.length && <p className="text-sm text-slate-400">ไม่มีกรอบให้ OCR</p>}
+              </div>
+            </details>
+          </div>;
+        })}
+      </div>
+    </section>
   );
 }
 
 export default function Page() {
-  const [source, setSource] = useState<"Dataset" | "Upload">("Dataset");
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const [idx, setIdx] = useState(0);
   const [file, setFile] = useState<File | null>(null);
-  const [img, setImg] = useState<string>("");
-  const [boxSource, setBoxSource] = useState<"tight" | "craft">("tight");
-  const [r, setR] = useState(0.1), [rt, setRt] = useState(0.2), [rb, setRb] = useState(0.1), [alpha, setAlpha] = useState(0.3);
-  const [advOpen, setAdvOpen] = useState(false);
-  const [gt, setGt] = useState("");
-  const [resp, setResp] = useState<RunResp | null>(null);
-  const [preview, setPreview] = useState<PreviewBox[] | null>(null);
+  const [alpha, setAlpha] = useState(0.3);
+  const [result, setResult] = useState<CompareResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  const seq = useRef(0);
-  const prevSeq = useRef(0);
-  const capRef = useRef<HTMLDivElement>(null);
-  const [saving, setSaving] = useState(false);
-  const saveImage = async () => {
-    if (!capRef.current) return; setSaving(true);
+  const [error, setError] = useState("");
+  const [showCraft, setShowCraft] = useState(true);
+  const [showProjection, setShowProjection] = useState(true);
+
+  async function compare() {
+    if (!file) return;
+    setBusy(true); setError(""); setResult(null);
     try {
-      const url = await toPng(capRef.current, { pixelRatio: 2, backgroundColor: "#ffffff", filter: (n) => !(n instanceof HTMLElement && n.dataset.nocapture === "1") });
-      const a = document.createElement("a");
-      const tag = source === "Dataset" ? (samples[idx]?.id ?? `line${idx}`) : (file?.name.replace(/\.[^.]+$/, "") ?? "upload");
-      a.download = `tbr-compare_${tag}_a${alpha.toFixed(2)}.png`; a.href = url; a.click();
-    } catch (e) { setErr(String(e)); } finally { setSaving(false); }
-  };
-
-  useEffect(() => {
-    fetch(`${API}/api/samples`).then((x) => x.json()).then(setSamples).catch((e) => setErr(String(e)));
-  }, []);
-
-  useEffect(() => {
-    if (source !== "Dataset" || !samples.length) return;
-    fetch(`${API}/api/samples/${idx}`).then((x) => x.json()).then((s) => { setImg(s.image); setGt(s.gt); });
-  }, [idx, source, samples.length]);
-
-  useEffect(() => {
-    if (source !== "Upload" || !file) return;
-    const u = URL.createObjectURL(file); setImg(u); setGt("");
-    return () => URL.revokeObjectURL(u);
-  }, [file, source]);
-
-  const geoKey = useMemo(
-    () => ({ idx, r, rt, rb, alpha, source, boxSource, file }),
-    [idx, r, rt, rb, alpha, source, boxSource, file],
-  );
-
-  const appendGeo = useCallback((fd: FormData) => {
-    fd.append("sample_index", String(geoKey.idx));
-    fd.append("compare", "true");
-    fd.append("r", String(geoKey.r)); fd.append("rt", String(geoKey.rt));
-    fd.append("rb", String(geoKey.rb)); fd.append("alpha", String(geoKey.alpha));
-    if (geoKey.source === "Dataset") fd.append("box_source", geoKey.boxSource);
-    if (geoKey.source === "Upload" && geoKey.file) fd.append("file", geoKey.file);
-  }, [geoKey]);
-
-  // Instant DOM: fixed pads locally; adaptive from last /api/preview
-  const liveBoxes = useMemo(() => {
-    if (!resp) return preview ?? [];
-    const base = resp.base_box, H = resp.height;
-    const byPrev = Object.fromEntries((preview ?? []).map((p) => [p.method, p]));
-    return METHODS.map((m) => {
-      const params: Record<string, number> = m === "symmetric" ? { r } : m === "asymmetric" ? { rt, rb } : m === "adaptive" ? { alpha } : {};
-      let box: Box;
-      if (m === "original") box = originalBox(base, H);
-      else if (m === "symmetric") box = symmetricBox(base, H, r);
-      else if (m === "asymmetric") box = asymmetricBox(base, H, rt, rb);
-      else box = byPrev.adaptive?.box ?? resp.results.find((x) => x.method === "adaptive")?.box ?? base;
-      return { method: m, params, box, crop: byPrev[m]?.crop };
-    });
-  }, [resp, preview, r, rt, rb, alpha]);
-
-  // Live CER from Expected text — no re-OCR
-  const displayResults = useMemo(() => {
-    if (!resp?.results.length) return null;
-    const ref = gt.trim();
-    return resp.results.map((x) => {
-      const live = liveBoxes.find((b) => b.method === x.method);
-      const engines = x.engines.map((e) => ({
-        ...e,
-        cer: ref && !e.error ? Math.round(calcCer(e.hyp, gt) * 10000) / 10000 : null,
-      }));
-      return {
-        ...x,
-        params: live?.params ?? x.params,
-        box: live?.box ?? x.box,
-        crop: live?.crop ?? x.crop,
-        hyp: engines[0]?.hyp ?? x.hyp,
-        cer: engines[0]?.cer ?? null,
-        engines,
-      };
-    });
-  }, [resp, gt, liveBoxes]);
-
-  // Fast preview (boxes+crops) while dragging — ~80ms debounce
-  useEffect(() => {
-    if (source === "Upload" && !file) return;
-    if (source === "Dataset" && !samples.length) return;
-    const my = ++prevSeq.current;
-    const t = setTimeout(async () => {
-      try {
-        const fd = new FormData(); appendGeo(fd);
-        const x = await fetch(`${API}/api/preview`, { method: "POST", body: fd });
-        if (!x.ok) throw new Error(await x.text());
-        const j = await x.json();
-        if (my !== prevSeq.current) return;
-        setPreview(j.results);
-        setResp((prev) => prev ? { ...prev, base_box: j.base_box, width: j.width, height: j.height, image: j.image ?? prev.image }
-          : { base_box: j.base_box, width: j.width, height: j.height, image: j.image, results: [] });
-      } catch (e) { if (my === prevSeq.current) setErr(String(e)); }
-    }, 80);
-    return () => clearTimeout(t);
-  }, [source, file, samples.length, appendGeo]);
-
-  const run = useCallback(async () => {
-    if (source === "Upload" && !file) return;
-    const my = ++seq.current;
-    setBusy(true); setErr("");
-    try {
-      const fd = new FormData(); appendGeo(fd); fd.append("gt", gt); fd.append("engine", "tesseract");
-      const x = await fetch(`${API}/api/run`, { method: "POST", body: fd });
-      if (!x.ok) throw new Error(await x.text());
-      const j: RunResp = await x.json();
-      if (my === seq.current) { setResp(j); setPreview(j.results.map(({ method, params, box, crop }) => ({ method, params, box, crop }))); }
-    } catch (e) { if (my === seq.current) setErr(String(e)); }
-    finally { if (my === seq.current) setBusy(false); }
-  }, [source, file, appendGeo, gt]);
-
-  // Auto OCR after params settle — ~350ms (gt edits → local CER only)
-  useEffect(() => {
-    if (source === "Upload" && !file) return;
-    if (source === "Dataset" && !samples.length) return;
-    const t = setTimeout(() => {
-      void (async () => {
-        const my = ++seq.current;
-        setBusy(true); setErr("");
-        try {
-          const fd = new FormData(); appendGeo(fd); fd.append("gt", gt); fd.append("engine", "tesseract");
-          const x = await fetch(`${API}/api/run`, { method: "POST", body: fd });
-          if (!x.ok) throw new Error(await x.text());
-          const j: RunResp = await x.json();
-          if (my === seq.current) { setResp(j); setPreview(j.results.map(({ method, params, box, crop }) => ({ method, params, box, crop }))); }
-        } catch (e) { if (my === seq.current) setErr(String(e)); }
-        finally { if (my === seq.current) setBusy(false); }
-      })();
-    }, 350);
-    return () => clearTimeout(t);
-    // deliberately omit gt — typing Expected updates CER in the DOM only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, file, samples.length, appendGeo, gt]);
-
-  const cers = displayResults?.flatMap((x) => x.engines.map((e) => e.cer)).filter((c): c is number => c !== null) ?? [];
-  const best = cers.length ? Math.min(...cers) : null;
-  const slider = (name: string, v: number, set: (n: number) => void, max: number) => (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between"><Label className="font-normal text-muted-foreground">{name}</Label><span className="font-mono text-xs tabular-nums">{v.toFixed(2)}</span></div>
-      <Slider min={0} max={max} step={0.01} value={[v]} onValueChange={(x) => set(x[0])} />
-    </div>
-  );
+      const compareBody = new FormData(); compareBody.append("file", file); compareBody.append("alpha", String(alpha));
+      const compareResponse = await fetch("/api/page/compare", { method: "POST", body: compareBody });
+      if (!compareResponse.ok) throw new Error(await compareResponse.text());
+      const comparePayload: unknown = await compareResponse.json();
+      setResult(parseCompareResult(comparePayload));
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  }
 
   return (
-    <div className="flex min-h-screen flex-col md:flex-row w-full bg-background">
-      <aside className="w-full md:sticky md:top-0 md:h-screen md:w-[300px] md:min-w-[300px] shrink-0 overflow-y-auto overflow-x-hidden border-b md:border-b-0 md:border-r bg-white px-4 py-4 md:px-6 md:py-6 space-y-5">
-        <div className="flex items-center gap-2">
-          <div className="rounded-lg bg-primary p-1.5 text-primary-foreground"><ScanText className="h-5 w-5" /></div>
-          <div><h1 className="font-semibold leading-tight">TBR Playground</h1><p className="text-xs text-muted-foreground">เทียบกรอบข้อความไทย 4 แบบ + Tesseract</p></div>
+    <main className="min-h-screen bg-[#f3f5f8] text-slate-900">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-4 md:px-7">
+          <div className="flex items-center gap-3"><span className="rounded-xl bg-slate-900 p-2 text-white"><ScanText className="h-5 w-5" /></span><div><h1 className="text-lg font-semibold">TBR Playground</h1><p className="text-xs text-slate-500">เปรียบเทียบการตรวจจับกรอบข้อความในเอกสาร</p></div></div>
+          <span className="flex items-center gap-2 text-sm text-slate-500">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />กำลังประมวลผล</> : <><CheckCircle2 className="h-4 w-4 text-emerald-600" />พร้อมใช้งาน</>}</span>
         </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          {busy ? <><Loader2 className="h-4 w-4 animate-spin" />กำลัง OCR…</> : <><CheckCircle2 className="h-4 w-4 text-emerald-600" />พร้อมใช้งาน</>}
-        </div>
-        <Separator />
-        <div className="space-y-2"><Label>เริ่มอย่างไร</Label>
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={() => setSource("Dataset")} className={"flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors " + (source === "Dataset" ? "border-primary bg-primary/10 text-primary" : "bg-white text-muted-foreground hover:bg-muted")}>
-              <Database className="h-4 w-4" />เลือกบรรทัดตัวอย่าง
-            </button>
-            <button onClick={() => setSource("Upload")} className={"flex flex-col items-center gap-1 rounded-md border px-2 py-2 text-xs font-medium transition-colors " + (source === "Upload" ? "border-primary bg-primary/10 text-primary" : "bg-white text-muted-foreground hover:bg-muted")}>
-              <Upload className="h-4 w-4" />อัปโหลดรูปข้อความ
-            </button>
+      </header>
+      <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 md:px-7">
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
+          <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
+            <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF (ประมวลผลหน้าแรก)</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setResult(null); setError(""); }} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
+            <label className="space-y-1.5 text-xs font-medium text-slate-500">Adaptive α <span className="font-mono text-slate-800">{alpha.toFixed(2)}</span><input className="mt-2 block w-full accent-blue-600" type="range" min="0.05" max="0.6" step="0.05" value={alpha} onChange={(event) => setAlpha(Number(event.target.value))} /></label>
+            <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
           </div>
-        </div>
-        {source === "Dataset" ? (
-          <div className="space-y-2"><Label>เลือกบรรทัดตัวอย่าง <span className="text-muted-foreground font-normal">({samples.length} บรรทัด)</span></Label>
-            <Select value={String(idx)} onValueChange={(v) => setIdx(+v)}>
-              <SelectTrigger><SelectValue placeholder="เลือกบรรทัด" /></SelectTrigger>
-              <SelectContent className="max-h-72">{samples.map((s) => <SelectItem key={s.index} value={String(s.index)}>{s.id} · {s.text.slice(0, 24)}</SelectItem>)}</SelectContent>
-            </Select></div>
-        ) : (
-          <div className="space-y-2"><Label>หรืออัปโหลดรูปบรรทัดข้อความ</Label>
-            <Input type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-            <p className="text-xs text-muted-foreground">กรอบเริ่มต้นระบบหาจากหมึกบนรูปให้อัตโนมัติ</p></div>
-        )}
-        <button className="inline-flex w-full items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50" onClick={run} disabled={busy || (source === "Upload" && !file)}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}รัน OCR</button>
-        <Separator />
-        <div className="space-y-2">
-          <button onClick={() => setAdvOpen((v) => !v)} className="flex w-full items-center justify-between rounded-md border bg-white px-3 py-2 text-sm font-medium hover:bg-muted">
-            <span className="flex items-center gap-2"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</span>
-            {advOpen ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-          </button>
-          {advOpen && (
-            <div className="space-y-4 rounded-md border p-3">
-              {slider("symmetric r", r, setR, 0.6)}
-              {slider("asymmetric rt (ขอบบน)", rt, setRt, 0.8)}
-              {slider("asymmetric rb (ขอบล่าง)", rb, setRb, 0.8)}
-              {slider("adaptive α", alpha, setAlpha, 1)}
-              <div className="space-y-2"><Label>แหล่งกรอบเริ่มต้น (Box source)</Label>
-                <Select value={boxSource} onValueChange={(v) => setBoxSource(v as "tight" | "craft")}><SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="tight">กล่องจำลอง (tight box)</SelectItem><SelectItem value="craft">CRAFT (detector จริง)</SelectItem></SelectContent></Select>
-                <p className="text-xs text-muted-foreground">ค่าเริ่มต้นตามงานวิจัย: α = 0.3</p>
-              </div>
-            </div>
-          )}
-        </div>
-        <Separator />
-        <div className="space-y-2"><Label className="flex items-center gap-2"><FileText className="h-4 w-4" />ข้อความที่ถูกต้อง <span className="font-normal text-muted-foreground">(ถ้ามี จะคำนวณ CER ให้)</span></Label>
-          <Textarea rows={3} value={gt} onChange={(e) => setGt(e.target.value)} />
-        </div>
-      </aside>
-      <main className="min-w-0 flex-1 overflow-x-hidden"><div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-8 md:py-8">
-        <p className="text-sm text-muted-foreground">เลือกบรรทัดตัวอย่าง → ดูกรอบ 4 แบบ → เทียบข้อความที่ OCR อ่านได้</p>
-        {err && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{err}</pre></div>}
-        {!img && <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-xl border border-dashed text-muted-foreground"><ImageIcon className="h-8 w-8" />เลือกบรรทัดตัวอย่าง หรืออัปโหลดรูปบรรทัดข้อความเพื่อเริ่ม</div>}
-        {img && resp && (<>
-          <div className="flex justify-end"><button onClick={saveImage} disabled={saving} className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}บันทึกรูปภาพ</button></div>
-          <div ref={capRef} className="space-y-6 bg-white">
-          <Card>
-            <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2"><Layers className="h-4 w-4" />กรอบเทียบ 4 วิธี</CardTitle>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1.5"><span className="h-0 w-4 border-t-2 border-dashed border-[#ff3b3b]" />กรอบเดิม</span>
-                {METHODS.map((m) => <span key={m} className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[m] }} />{METHOD_TH[m]}</span>)}
-              </div>
-            </CardHeader>
-            <CardContent><Overlay src={resp.image ?? img} w={resp.width} h={resp.height} base={resp.base_box} boxes={liveBoxes} /></CardContent>
-          </Card>
-          {displayResults && displayResults.length > 0 && (
-            <Card>
-              <CardHeader><CardTitle className="flex items-center gap-2"><Table2 className="h-4 w-4" />ผลเปรียบเทียบ</CardTitle></CardHeader>
-              <CardContent>
-                <Table>
-                  <TableHeader><TableRow><TableHead>วิธี</TableHead><TableHead>เอนจิน</TableHead><TableHead>พารามิเตอร์</TableHead><TableHead>กรอบ (x,y,w,h)</TableHead><TableHead className="text-right">CER</TableHead><TableHead className="text-right">ms</TableHead><TableHead>ข้อความที่ OCR อ่านได้</TableHead></TableRow></TableHeader>
-                  <TableBody>
-                    {gt && <TableRow className="bg-muted/40"><TableCell className="font-medium">ข้อความที่ถูกต้อง</TableCell><TableCell>-</TableCell><TableCell>-</TableCell><TableCell>-</TableCell><TableCell className="text-right">-</TableCell><TableCell className="text-right">-</TableCell><TableCell className="text-base">{gt}</TableCell></TableRow>}
-                    {displayResults.flatMap((x) => x.engines.map((e) => { const b = e.cer !== null && e.cer === best; return (
-                      <TableRow key={x.method + e.engine} className={b ? "bg-emerald-50" : ""}>
-                        <TableCell className="font-medium"><span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[x.method] }} />{METHOD_TH[x.method]}{b && <Trophy className="h-3.5 w-3.5 text-emerald-600" />}</span></TableCell>
-                        <TableCell className="text-xs"><span className="flex items-center gap-1.5"><EngIcon e={e.engine} />{engName(e)}</span></TableCell>
-                        <TableCell className="font-mono text-xs">{Object.entries(x.params).map(([k, v]) => `${k}=${v}`).join(", ") || "-"}</TableCell>
-                        <TableCell className="font-mono text-xs">{x.box.join(",")}</TableCell>
-                        <TableCell className={"text-right font-mono " + (b ? "font-semibold text-emerald-700" : "")}>{e.cer !== null ? e.cer.toFixed(3) : "-"}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{fmtMs(e.ms)}</TableCell>
-                        <TableCell className="text-base">{e.error ? <span className="text-sm text-red-600">{e.error.slice(0, 80)}</span> : e.hyp || <span className="italic text-muted-foreground">(ว่าง)</span>}</TableCell>
-                      </TableRow>); }))}
-                  </TableBody>
-                  <TableCaption>{source === "Dataset" ? (samples[idx] ? `${samples[idx].id} · ${samples[idx].category}` : "") : (file?.name ?? "รูปที่อัปโหลด")}{best !== null ? " · แถวสีเขียว = ดีที่สุด (CER ต่ำสุด) · ms = เวลาที่ใช้ต่อการ OCR 1 ครั้ง" : " · ยังไม่ได้กรอกข้อความที่ถูกต้อง จึงไม่มี CER"}</TableCaption>
-                </Table>
-              </CardContent>
-            </Card>
-          )}
-          {displayResults && displayResults.length > 0 && <WinnerSummary results={displayResults} />}
-          </div>
-          {displayResults && displayResults.length > 0 && <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{displayResults.map((x) => <ResultCard key={x.method} r={x} best={best !== null && x.engines.some((e) => e.cer === best)} />)}</div>}
-        </>)}
-      </div></main>
-    </div>
+          <p className="mt-3 text-xs text-slate-400">กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · OCR ใช้ `tha` และ `tha+eng`</p>
+        </section>
+        {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
+        {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ</p></div>}
+        {busy && <div className="flex min-h-48 items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white text-slate-500"><Loader2 className="h-5 w-5 animate-spin" />กำลังตรวจจับกรอบและลอง OCR `tha` / `tha+eng`…</div>}
+        {result && <>
+          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px · ปรับภาพให้พอดีกับพื้นที่แสดงผล</p></div><div className="flex flex-wrap gap-3 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
+            <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} />
+          </section>
+          <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} />
+          <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} />
+        </>}
+      </div>
+    </main>
   );
 }
