@@ -120,7 +120,7 @@ def gray_of(path: str):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "methods": list(METHODS), "engines": engine_info(), "default_alpha": float(CFG.alphas[1])}
+    return {"ok": True, "methods": list(METHODS), "engines": engine_info(), "default_alpha": float(CFG.alphas[2])}
 
 
 @app.get("/api/samples")
@@ -190,7 +190,7 @@ def _boxes_only(gray, box0, neighbors, r, rt, rb, alpha, methods):
 @app.post("/api/preview")
 async def preview(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
                   r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
-                  alpha: float = Form(0.5), box_source: str = Form("tight"),
+                  alpha: float = Form(0.3), box_source: str = Form("tight"),
                   box: str | None = Form(None), file: UploadFile | None = File(None)):
     """Realtime box geometry only — no OCR."""
     fb = await file.read() if file else None
@@ -204,7 +204,7 @@ async def preview(sample_index: int = Form(0), method: str = Form("adaptive"), c
 @app.post("/api/run")
 async def run(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
               r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
-              alpha: float = Form(0.5), engine: str = Form("tesseract"), box_source: str = Form("tight"), gt: str | None = Form(None), box: str | None = Form(None),
+              alpha: float = Form(0.3), engine: str = Form("tesseract"), box_source: str = Form("tight"), gt: str | None = Form(None), box: str | None = Form(None),
               file: UploadFile | None = File(None)):
     """Single (method) or compare all 4. Dataset via sample_index, or upload `file`.
     box = 'x,y,w,h' optional override. gt overrides dataset GT if given."""
