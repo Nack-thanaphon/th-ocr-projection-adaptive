@@ -1,6 +1,7 @@
 """TBR Playground API. Run: .venv/bin/uvicorn api.main:app --port 8000"""
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -11,6 +12,7 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from run_experiment import crop  # noqa: E402
@@ -18,12 +20,30 @@ from tbr.config import CFG  # noqa: E402
 from tbr.dataio.boxes import ink_boxes, load_items  # noqa: E402
 from tbr.eval.cer import cer  # noqa: E402
 from tbr.methods import METHODS  # noqa: E402
+from dotenv import load_dotenv  # noqa: E402
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
+
 from api.engines import engine_info, run_engine  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 
 app = FastAPI(title="TBR Playground API")
 from api.page import router as page_router  # noqa: E402
 app.include_router(page_router)
+API_KEY = os.getenv("API_KEY", "")
+
+
+@app.middleware("http")
+async def require_api_key(request, call_next):
+    """If API_KEY is set, every /api/* request except health and CORS preflight needs header X-API-Key."""
+    if (API_KEY and request.url.path.startswith("/api/") and request.url.path != "/api/health"
+            and request.method != "OPTIONS"):
+        got = request.headers.get("x-api-key", "")
+        if not hmac.compare_digest(got.encode(), API_KEY.encode()):
+            return JSONResponse({"detail": "invalid or missing API key"}, status_code=401)
+    return await call_next(request)
+
+
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
