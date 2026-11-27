@@ -13,7 +13,6 @@ from pydantic import BaseModel
 
 from tbr.config import CFG
 from tbr.eval.cer import cer
-from api.engines import run_engine
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "data/samples/dksh"
@@ -117,7 +116,7 @@ def tess(img):
 class ExtractReq(BaseModel):
     page_id: str
     boxes: list[list[int]]
-    engine: str = "tesseract"  # tesseract | typhoon | both
+    engine: str = "tesseract"  # tesseract
     expected: str = ""
 
 
@@ -159,7 +158,7 @@ def extract(req: ExtractReq):
     img = PAGES.get(req.page_id)
     if img is None: raise HTTPException(404, "page expired — upload again")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    engines = ["tesseract", "typhoon"] if req.engine == "both" else [req.engine]
+    engines = ["tesseract"]
     crops = []
     for x, y, w, h in req.boxes:
         p = max(2, int(h * 0.15))
@@ -168,8 +167,7 @@ def extract(req: ExtractReq):
     t = time.perf_counter()
     with ThreadPoolExecutor(6) as ex:
         for en in engines:
-            fn = tess if en == "tesseract" else (lambda c: run_engine("typhoon", c))
-            for r, out in zip(results, ex.map(fn, crops)):
+            for r, out in zip(results, ex.map(tess, crops)):
                 r["engines"][en] = out
     wall = round((time.perf_counter() - t) * 1000, 1)
     return {"results": results, "summary": match(results, req.expected), "wall_ms": wall,

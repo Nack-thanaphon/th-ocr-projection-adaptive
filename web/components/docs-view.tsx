@@ -57,7 +57,6 @@ const ANNOTATIONS: [string, string][] = [
   ["errors_only", "เลือกเฉพาะบรรทัดที่ Tesseract อ่านผิดตั้งแต่แรก (original CER > 0) เพื่อดูว่าวิธีขยายกรอบ \"ช่วยแก้\" ได้จริงไหม"],
   ["held-out: tune / test", "แบ่งข้อมูลเป็น 2 ส่วน: tune ใช้หาค่า α ที่ดีสุด, test ใช้วัดผลจริงโดยไม่เคยเห็นมาก่อน — กันการ \"โกงข้อสอบ\" ผลจาก test จึงน่าเชื่อถือกว่า"],
   ["Tesseract", "OCR แบบเปิดฟรี รันบนเครื่องเรา เร็ว (หลักสิบ ms) แต่อ่านไทยพลาดบ่อยกว่า"],
-  ["Typhoon", "OCR ที่ใช้ AI ภาษาไทย เรียกผ่าน API (ใช้ token/เสียเงิน) มักแม่นกว่ามาก แต่ช้ากว่า (ราว 1 วินาที) จึงต้องกดปุ่ม Run เอง"],
   ["Compare: winner", "การ์ดสรุปว่า engine + วิธีไหน แม่นสุด (CER ต่ำสุด) และเร็วสุด (เวลาน้อยสุด)"],
   ["Compare: diff", "ส่วนต่างระหว่างตัวเลือก เช่น CER ต่างกัน 0.15 = แม่นกว่า ~15 จุด, เวลา +800 ms = ช้ากว่า 0.8 วินาที ช่วยตัดสินว่าแลกความเร็วกับความแม่นคุ้มไหม"],
 ];
@@ -82,7 +81,7 @@ export function DocsView() {
           <div><h3 className="font-semibold">3. Accuracy ≈ 1 − CER</h3>
             <p className="text-muted-foreground">แสดงในโหมด Batch เป็นเปอร์เซ็นต์เพื่ออ่านง่าย คำนวณจาก (1 − mean CER) × 100 เป็นค่าประมาณ ไม่ใช่ accuracy แบบจำแนกประเภท</p></div>
           <div><h3 className="font-semibold">4. Latency (ms) และ OCR engine</h3>
-            <p className="text-muted-foreground"><b>Tesseract</b> รันบนเครื่อง (local, realtime) ผ่าน pytesseract ส่วน <b>VLM</b> เรียกผ่านคลาวด์ (OpenRouter หรือ api.opentyphoon.ai ถ้าตั้ง TYPHOON_API_KEY) ส่งภาพ crop เป็น base64 ให้โมเดลอ่าน ค่า ms คือเวลา wall-clock ต่อการเรียก 1 ครั้ง (Tesseract = เวลาประมวลผล, VLM = รวมเครือข่าย + คิว + inference) จึงเทียบความเร็วแบบใช้งานจริง ไม่ใช่ความเร็วโมเดลล้วน หมายเหตุ: OpenRouter ไม่มีโมเดล Typhoon จึงใช้ qwen/qwen2.5-vl-72b-instruct (ฐานเดียวกับ Typhoon-OCR) เป็นค่าเริ่มต้น เปลี่ยนได้ด้วย OPENROUTER_OCR_MODEL</p></div>
+            <p className="text-muted-foreground"><b>Tesseract</b> รันบนเครื่อง (local, realtime) ผ่าน pytesseract ค่า ms คือเวลา wall-clock ต่อการอ่าน 1 ครั้ง (เวลาประมวลผลจริงบนเครื่อง)</p></div>
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-amber-800"><span className="font-semibold">หมายเหตุ:</span> โปรเจกต์นี้ยังไม่ได้ใช้ F1-score, precision/recall หรือ WER ตัวชี้วัดหลักมีแค่ CER (และ accuracy ที่คิดจาก 1 − CER)</div>
         </CardContent></Card>
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><BookOpen className="h-5 w-5" />Annotation — อธิบายคำศัพท์แบบง่าย</CardTitle></CardHeader>

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -23,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 app = FastAPI(title="TBR Playground API")
 from api.page import router as page_router  # noqa: E402
 app.include_router(page_router)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
 
@@ -152,6 +153,34 @@ def _input(sample_index, file_bytes, box, src="tight"):
     return g, list(box or base_box(it, src)), nbs(it, src), it.text
 
 
+def _boxes_only(gray, box0, neighbors, r, rt, rb, alpha, methods):
+    """Refine boxes + crops without OCR (for realtime overlay)."""
+    params = {"original": {}, "symmetric": {"r": r}, "asymmetric": {"rt": rt, "rb": rb},
+              "adaptive": {"alpha": alpha}}
+    out = []
+    for m in methods:
+        if m not in METHODS:
+            raise HTTPException(400, f"unknown method {m}")
+        box = tuple(int(v) for v in METHODS[m](tuple(box0), gray.shape[0], gray=gray,
+                                                 neighbors=[tuple(n) for n in neighbors], **params[m]))
+        out.append(dict(method=m, params=params[m], box=list(box), crop=b64png(crop(gray, box))))
+    return out
+
+
+@app.post("/api/preview")
+async def preview(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
+                  r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
+                  alpha: float = Form(0.5), box_source: str = Form("tight"),
+                  box: str | None = Form(None), file: UploadFile | None = File(None)):
+    """Realtime box geometry only — no OCR."""
+    fb = await file.read() if file else None
+    bx = [int(float(v)) for v in box.split(",")] if box else None
+    gray, box0, nb, _ = _input(sample_index, fb, bx, box_source)
+    res = _boxes_only(gray, box0, nb, r, rt, rb, alpha, list(METHODS) if compare else [method])
+    return dict(base_box=list(box0), width=gray.shape[1], height=gray.shape[0],
+                image=b64png(gray) if fb else None, results=res)
+
+
 @app.post("/api/run")
 async def run(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
               r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
@@ -163,7 +192,7 @@ async def run(sample_index: int = Form(0), method: str = Form("adaptive"), compa
     bx = [int(float(v)) for v in box.split(",")] if box else None
     gray, box0, nb, gt0 = _input(sample_index, fb, bx, box_source)
     gt = gt if gt is not None else gt0
-    engs = {"tesseract": ["tesseract"], "typhoon": ["typhoon"], "both": ["tesseract", "typhoon"]}.get(engine)
+    engs = {"tesseract": ["tesseract"], "both": ["tesseract"]}.get(engine)
     if not engs:
         raise HTTPException(400, f"unknown engine {engine}")
     res = _run(gray, box0, nb, gt, r, rt, rb, alpha, list(METHODS) if compare else [method], engs)

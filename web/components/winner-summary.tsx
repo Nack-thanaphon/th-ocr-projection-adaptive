@@ -4,12 +4,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtMs } from "@/lib/fmt-ms";
 
-type Engine = "tesseract" | "typhoon";
+type Engine = "tesseract";
 interface EngRes { engine: Engine; model: string | null; ms: number; cer: number | null; error?: string }
 interface Result { method: string; engines: EngRes[] }
 interface Combo { method: string; engine: Engine; label: string; cer: number | null; ms: number }
 
-const engLabel = (e: EngRes) => (e.engine === "tesseract" ? "Tesseract" : `VLM ${e.model ?? ""}`.trim());
+const engLabel = (e: EngRes) => "Tesseract";
 const sgn = (n: number, d = 3) => (n > 0 ? "+" : n < 0 ? "−" : "±") + Math.abs(n).toFixed(d);
 const sgnMs = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "±") + fmtMs(Math.abs(n));
 const Icon = ({ e }: { e: Engine }) => (e === "tesseract" ? <Cpu className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />);

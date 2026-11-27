@@ -9,3 +9,7 @@ data/thai-ocr-evaluation/
 node_modules/
 web/.next/
 *.pyc
+
+._*
+
+*.bak

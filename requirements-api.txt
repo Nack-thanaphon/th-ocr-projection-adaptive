@@ -1,0 +1,11 @@
+# API-only dependencies for the container (no streamlit, no easyocr/torch => CRAFT endpoints disabled)
+opencv-python-headless
+numpy
+pillow
+pytesseract
+huggingface_hub
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+requests

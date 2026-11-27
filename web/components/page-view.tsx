@@ -1,6 +1,6 @@
 "use client";
 import { fmtMs } from "@/lib/fmt-ms";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Upload, ScanSearch, ScanText, Loader2, FileText, Percent, Timer, AlertCircle, FileImage, Target, Eye, EyeOff } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -24,11 +24,10 @@ export function PageView() {
   const [page, setPage] = useState<Page | null>(null);
   const [boxes, setBoxes] = useState<Box[]>([]), [detMs, setDetMs] = useState<number | null>(null);
   const [expected, setExpected] = useState("");
-  const [engine, setEngine] = useState("tesseract");
   const [res, setRes] = useState<Res[] | null>(null), [sum, setSum] = useState<Record<string, Sum> | null>(null), [wall, setWall] = useState<number | null>(null);
   const [busy, setBusy] = useState(""), [err, setErr] = useState(""), [sel, setSel] = useState<number | null>(null), [showText, setShowText] = useState(true);
   const fileRef = useRef<HTMLInputElement>(null);
-  const engines = engine === "both" ? ["tesseract", "typhoon"] : [engine];
+  const engines = ["tesseract"];
 
   const call = async (label: string, f: () => Promise<void>) => {
     setBusy(label); setErr("");
@@ -47,13 +46,26 @@ export function PageView() {
   });
   const extract = () => page && call("extract", async () => {
     const d = await j(await fetch(`${API}/api/page/extract`, { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ page_id: page.page_id, boxes, engine, expected }) }));
+      body: JSON.stringify({ page_id: page.page_id, boxes, engine: "tesseract", expected }) }));
     setRes(d.results); setSum(d.summary); setWall(d.wall_ms);
   });
-  const rematch = () => res && call("match", async () => {
-    const d = await j(await fetch(`${API}/api/page/match`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ results: res, expected }) }));
-    setRes(d.results); setSum(d.summary);
-  });
+  const resRef = useRef(res);
+  resRef.current = res;
+
+  // Live rematch while editing Expected — debounce ~200ms
+  useEffect(() => {
+    if (!resRef.current) return;
+    const t = setTimeout(() => {
+      const cur = resRef.current;
+      if (!cur) return;
+      void call("match", async () => {
+        const d = await j(await fetch(`${API}/api/page/match`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ results: cur, expected }) }));
+        setRes(d.results); setSum(d.summary);
+      });
+    }, 200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expected]);
 
   const winner = useMemo(() => {
     if (!sum) return null;
@@ -72,8 +84,6 @@ export function PageView() {
             <button className={`${btn} border hover:bg-muted`} onClick={() => fileRef.current?.click()} disabled={!!busy}><Upload className="h-4 w-4" />อัปโหลดภาพ / PDF (หน้า 1)</button>
             <button className={`${btn} border hover:bg-muted`} onClick={loadSample} disabled={!!busy}><FileText className="h-4 w-4" />Sample: DKSH ใบขน</button>
             <button className={`${btn} bg-primary text-primary-foreground hover:opacity-90`} onClick={detect} disabled={!page || !!busy}>{busy === "detect" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanSearch className="h-4 w-4" />}Detect CRAFT</button>
-            <div className="w-56"><Select value={engine} onValueChange={setEngine}><SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="tesseract">Tesseract (tha+eng)</SelectItem><SelectItem value="typhoon">Typhoon (cloud, ใช้ token)</SelectItem><SelectItem value="both">Both</SelectItem></SelectContent></Select></div>
             <button className={`${btn} bg-primary text-primary-foreground hover:opacity-90`} onClick={extract} disabled={!boxes.length || !!busy}>{busy === "extract" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ScanText className="h-4 w-4" />}Extract ({boxes.length} boxes)</button>
           </div>
           <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
@@ -81,7 +91,6 @@ export function PageView() {
             {detMs !== null && <span className="flex items-center gap-1"><Timer className="h-4 w-4" />CRAFT {fmtMs(detMs)} · {boxes.length} boxes</span>}
             {wall !== null && <span className="flex items-center gap-1"><Timer className="h-4 w-4" />Extract wall {fmtMs(wall)}</span>}
             {busy && <span className="flex items-center gap-1"><Loader2 className="h-4 w-4 animate-spin" />{busy}…</span>}
-            {engine !== "tesseract" && boxes.length > 0 && <span className="text-amber-600">Typhoon จะยิง {boxes.length} requests</span>}
           </div>
           {err && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{err}</pre></div>}
         </CardContent></Card>
@@ -95,7 +104,7 @@ export function PageView() {
               const s = res?.[i]?.engines[engines[0]]?.best?.similarity;
               const c = s === undefined ? "#2563eb" : s >= 80 ? "#059669" : s >= 50 ? "#d97706" : "#dc2626";
               return <g key={i} onClick={() => setSel(i)} className="cursor-pointer">
-                <rect x={b[0]} y={b[1]} width={b[2]} height={b[3]} fill={sel === i ? c + "33" : c + "14"} stroke={c} strokeWidth={sel === i ? 3 : 1.5} />
+                <rect x={b[0]} y={b[1]} width={b[2]} height={b[3]} fill={sel === i ? c + "33" : c + "14"} stroke={c} strokeWidth={sel === i ? 2.5 : 1.5} />
                 {showText && <text x={b[0]} y={b[1] - 2} fontSize={11} fill={c}>{i}{s !== undefined ? ` ${s.toFixed(0)}%` : ""}</text>}
               </g>;
             })}
@@ -104,9 +113,9 @@ export function PageView() {
         {sel !== null && res?.[sel] && <div className="mt-2 rounded border bg-muted/40 p-2 text-sm">#{sel}: {engines.map((e) => <div key={e}><b>{e}</b>: {res[sel].engines[e]?.hyp || "∅"} <span className={simColor(res[sel].engines[e]?.best?.similarity)}>{res[sel].engines[e]?.best ? `→ ${res[sel].engines[e]!.best!.key} (${res[sel].engines[e]!.best!.similarity}%)` : ""}</span></div>)}</div>}
       </CardContent></Card>}
 
-      <Card><CardHeader><CardTitle className="flex items-center gap-2"><Target className="h-5 w-5" />Expected (JSON หรือ 1 บรรทัด = 1 ค่า)</CardTitle></CardHeader>
+      <Card><CardHeader><CardTitle className="flex items-center gap-2"><Target className="h-5 w-5" />Expected <span className="text-xs font-normal text-muted-foreground">live rematch</span></CardTitle></CardHeader>
         <CardContent className="space-y-2"><Textarea rows={6} value={expected} onChange={(e) => setExpected(e.target.value)} className="font-mono text-xs" />
-          <button className={`${btn} border hover:bg-muted`} onClick={rematch} disabled={!res || !!busy}><Percent className="h-4 w-4" />เทียบใหม่ (ไม่ OCR ซ้ำ)</button></CardContent></Card>
+          <p className="text-xs text-muted-foreground">แก้ข้อความแล้วตารางอัปเดตทันที · ไม่ต้องกดเทียบใหม่</p></CardContent></Card>
 
       {sum && <Card><CardHeader><CardTitle className="flex items-center gap-2"><Percent className="h-5 w-5" />สรุป — similarity = (1−CER)×100</CardTitle></CardHeader>
         <CardContent className="space-y-3">

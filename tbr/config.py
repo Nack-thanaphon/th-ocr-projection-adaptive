@@ -1,4 +1,5 @@
 """Single source of experiment parameters."""
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -8,7 +9,7 @@ Box = tuple[int, int, int, int]  # x, y, w, h
 
 @dataclass(frozen=True)
 class Config:
-    tesseract_cmd: str = "/opt/homebrew/bin/tesseract"
+    tesseract_cmd: str = os.getenv("TESSERACT_CMD", "/opt/homebrew/bin/tesseract")
     lang: str = "tha"
     psm: int = 7              # single text line (frozen)
     oem: int = 1              # LSTM
