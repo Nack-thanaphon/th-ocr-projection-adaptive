@@ -55,12 +55,16 @@ def b64(img) -> str:
     return "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", img)[1]).decode()
 
 
-def load_upload(data: bytes, name: str):
+def load_upload(data: bytes, name: str, page_index: int = 0):
     if name.lower().endswith(".pdf") or data[:4] == b"%PDF":
-        import fitz
-        doc = fitz.open(stream=data, filetype="pdf")
-        pix = doc[0].get_pixmap(dpi=200)
+        import pymupdf
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        if not 0 <= page_index < len(doc):
+            raise HTTPException(400, f"PDF มี {len(doc)} หน้า เลือกหน้าไม่ถูกต้อง")
+        pix = doc[page_index].get_pixmap(dpi=200)
         data = pix.tobytes("png")
+    elif page_index != 0:
+        raise HTTPException(400, "ไฟล์รูปภาพมีเพียงหน้าเดียว")
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None: raise HTTPException(400, "cannot decode image/PDF")
     return img
@@ -88,6 +92,17 @@ async def upload(file: UploadFile = File(...)):
     return {"page_id": pid, "image": b64(img), "w": img.shape[1], "h": img.shape[0], "name": file.filename}
 
 
+@router.post("/pdf-info")
+async def pdf_info(file: UploadFile = File(...)):
+    import pymupdf
+    data = await file.read()
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        return {"page_count": len(doc)}
+    except Exception:
+        raise HTTPException(400, "เปิดไฟล์ PDF ไม่สำเร็จ")
+
+
 @router.post("/detect")
 def detect(page_id: str = Form(...), text_threshold: float = Form(0.7), low_text: float = Form(0.4),
            link_threshold: float = Form(0.4)):
@@ -111,11 +126,11 @@ def detect(page_id: str = Form(...), text_threshold: float = Form(0.7), low_text
 
 
 @router.post("/compare")
-async def compare(page_id: str | None = Form(None), alpha: float = Form(0.3),
+async def compare(page_id: str | None = Form(None), page_index: int = Form(0), alpha: float = Form(0.3),
                  file: UploadFile | None = File(None)):
     """Compare full-page CRAFT boxes with projection boxes refined by adaptive padding."""
     if file is not None:
-        img = load_upload(await file.read(), file.filename or "")
+        img = load_upload(await file.read(), file.filename or "", page_index)
     else:
         img = PAGES.get(page_id or "")
     if img is None:
@@ -175,41 +190,62 @@ async def compare(page_id: str | None = Form(None), alpha: float = Form(0.3),
                for box in projection_boxes]
     projection_ms = round((time.perf_counter() - started) * 1000, 1)
 
-    def recognize_boxes(boxes, language):
-        def recognize(box):
-            x, y, w, h = box
-            pad = max(2, round(h * 0.15))
-            crop = gray[max(0, y - pad):min(height, y + h + pad),
-                        max(0, x - pad):min(width, x + w + pad)]
-            started_at = time.perf_counter()
-            try:
-                text = pytesseract.image_to_string(
-                    crop, lang=language, config=f"--psm 7 --oem {CFG.oem}"
-                ).strip()
-                return {"text": " ".join(text.split()),
-                        "ms": round((time.perf_counter() - started_at) * 1000, 1)}
-            except Exception as exc:
-                return {"text": "", "ms": round((time.perf_counter() - started_at) * 1000, 1),
-                        "error": type(exc).__name__}
-
-        started_at = time.perf_counter()
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            rows = list(executor.map(recognize, boxes))
-        return {"rows": rows, "total_ms": round((time.perf_counter() - started_at) * 1000, 1),
-                "mean_ms": round(sum(row["ms"] for row in rows) / max(1, len(rows)), 1),
-                "error": next((row["error"] for row in rows if row.get("error")), None)}
-
-    craft_ocr = {language: recognize_boxes(craft_boxes, language) for language in ("tha", "tha+eng")}
-    projection_ocr = {language: recognize_boxes(refined, language) for language in ("tha", "tha+eng")}
     return {
         "image": b64(img), "width": width, "height": height,
         "name": (file.filename or "เอกสารที่อัปโหลด") if file is not None else "เอกสารที่อัปโหลด",
         "craft": {"label": "CRAFT", "boxes": craft_boxes, "ms": craft_ms,
-                  "error": craft_error, "ocr": craft_ocr},
+                  "error": craft_error},
         "projection_adaptive": {"label": f"Projection + Adaptive (α={alpha:.2f})",
                                 "boxes": refined, "projection_boxes": projection_boxes,
-                                "ms": projection_ms, "error": None, "ocr": projection_ocr},
+                                "ms": projection_ms, "error": None},
     }
+
+
+@router.post("/ocr")
+async def recognize_boxes(file: UploadFile = File(...), boxes: str = Form(...),
+                          language: str = Form(...), page_index: int = Form(0)):
+    """OCR a detector's boxes in one language; keep each web request below proxy time limits."""
+    if language not in ("tha", "tha+eng"):
+        raise HTTPException(400, "language must be tha or tha+eng")
+    try:
+        selected_boxes = json.loads(boxes)
+        if (not isinstance(selected_boxes, list) or len(selected_boxes) > 2000 or
+                any(not isinstance(box, list) or len(box) != 4 or
+                    any(not isinstance(value, int) for value in box) for box in selected_boxes)):
+            raise ValueError("invalid boxes")
+    except (ValueError, TypeError, json.JSONDecodeError):
+        raise HTTPException(400, "invalid box coordinates")
+
+    img = load_upload(await file.read(), file.filename or "", page_index)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    height, width = gray.shape
+
+    def recognize(box):
+        x, y, box_width, box_height = box
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(width, x + box_width), min(height, y + box_height)
+        if x1 <= x0 or y1 <= y0:
+            return {"text": "", "ms": 0, "error": "invalid_box"}
+        pad = max(2, round(box_height * 0.15))
+        crop = gray[max(0, y0 - pad):min(height, y1 + pad),
+                    max(0, x0 - pad):min(width, x1 + pad)]
+        started_at = time.perf_counter()
+        try:
+            text = pytesseract.image_to_string(
+                crop, lang=language, config=f"--psm 7 --oem {CFG.oem}"
+            ).strip()
+            return {"text": " ".join(text.split()),
+                    "ms": round((time.perf_counter() - started_at) * 1000, 1)}
+        except Exception as exc:
+            return {"text": "", "ms": round((time.perf_counter() - started_at) * 1000, 1),
+                    "error": type(exc).__name__}
+
+    started = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        rows = list(executor.map(recognize, selected_boxes))
+    return {"rows": rows, "total_ms": round((time.perf_counter() - started) * 1000, 1),
+            "mean_ms": round(sum(row["ms"] for row in rows) / max(1, len(rows)), 1),
+            "error": next((row["error"] for row in rows if row.get("error")), None)}
 
 
 def tess(img):

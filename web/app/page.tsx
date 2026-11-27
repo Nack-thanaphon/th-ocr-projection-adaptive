@@ -5,7 +5,8 @@ import { AlertCircle, CheckCircle2, Cpu, FileImage, FileText, Loader2, ScanText,
 
 type OcrRow = { text: string; ms: number; error?: string };
 type OcrRun = { rows: OcrRow[]; total_ms: number; mean_ms: number; error: string | null };
-type Detector = { label: string; boxes: number[][]; ms: number; error: string | null; ocr: Record<"tha" | "tha+eng", OcrRun> };
+type Language = "tha" | "tha+eng";
+type Detector = { label: string; boxes: number[][]; ms: number; error: string | null; ocr: Partial<Record<Language, OcrRun>> };
 type CompareResult = { image: string; width: number; height: number; name: string; craft: Detector; projection_adaptive: Detector };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -27,7 +28,7 @@ function parseOcrRun(value: unknown): OcrRun {
 
 function parseDetector(value: unknown): Detector {
   if (!isRecord(value) || typeof value.label !== "string" || typeof value.ms !== "number" ||
-      !(typeof value.error === "string" || value.error === null) || !Array.isArray(value.boxes) || !isRecord(value.ocr)) {
+      !(typeof value.error === "string" || value.error === null) || !Array.isArray(value.boxes)) {
     throw new Error("รูปแบบผลตรวจจับกรอบไม่ถูกต้อง");
   }
   const boxes = value.boxes.map((box): number[] => {
@@ -36,10 +37,12 @@ function parseDetector(value: unknown): Detector {
     }
     return box;
   });
-  return {
-    label: value.label, boxes, ms: value.ms, error: value.error,
-    ocr: { tha: parseOcrRun(value.ocr.tha), "tha+eng": parseOcrRun(value.ocr["tha+eng"]) },
-  };
+  const ocr: Partial<Record<Language, OcrRun>> = {};
+  if (isRecord(value.ocr)) {
+    if (value.ocr.tha !== undefined) ocr.tha = parseOcrRun(value.ocr.tha);
+    if (value.ocr["tha+eng"] !== undefined) ocr["tha+eng"] = parseOcrRun(value.ocr["tha+eng"]);
+  }
+  return { label: value.label, boxes, ms: value.ms, error: value.error, ocr };
 }
 
 function parseCompareResult(value: unknown): CompareResult {
@@ -66,7 +69,7 @@ function DocumentPreview({ data, showCraft, showProjection }: { data: CompareRes
   );
 }
 
-function MethodResults({ detector, title, color }: { detector: Detector; title: string; color: string }) {
+function MethodResults({ detector, title, color, busy }: { detector: Detector; title: string; color: string; busy: boolean }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
@@ -80,18 +83,18 @@ function MethodResults({ detector, title, color }: { detector: Detector; title: 
       <div className="grid gap-3 p-4 md:grid-cols-2">
         {(["tha", "tha+eng"] as const).map((language) => {
           const run = detector.ocr[language];
-          const recognized = run.rows.filter((row) => row.text).length;
+          const recognized = run?.rows.filter((row) => row.text).length ?? 0;
           return <div key={language} className="rounded-lg bg-slate-50 p-3">
-            <div className="flex items-center justify-between gap-2"><h4 className="font-medium">Tesseract · {language}</h4><span className="text-xs text-slate-500">OCR {run.total_ms.toFixed(0)} ms · เฉลี่ย {run.mean_ms.toFixed(1)} ms/กล่อง</span></div>
-            {run.error && <p className="mt-2 text-xs text-amber-700">บางกล่อง OCR ไม่สำเร็จ ({run.error})</p>}
-            <p className="mt-1 text-xs text-slate-500">อ่านข้อความได้ {recognized}/{run.rows.length} กล่อง</p>
+            <div className="flex items-center justify-between gap-2"><h4 className="font-medium">Tesseract · {language}</h4><span className="text-xs text-slate-500">{run ? `OCR ${run.total_ms.toFixed(0)} ms · เฉลี่ย ${run.mean_ms.toFixed(1)} ms/กล่อง` : busy ? "กำลังอ่าน…" : "ยังไม่เริ่มอ่าน"}</span></div>
+            {run?.error && <p className="mt-2 text-xs text-amber-700">บางกล่อง OCR ไม่สำเร็จ ({run.error})</p>}
+            {run && <><p className="mt-1 text-xs text-slate-500">อ่านข้อความได้ {recognized}/{run.rows.length} กล่อง</p>
             <details className="mt-2">
               <summary className="cursor-pointer text-sm font-medium text-blue-700">ดูข้อความแยกตามกล่อง</summary>
               <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
                 {run.rows.map((row, i) => <div key={i} className="grid grid-cols-[2rem_1fr] gap-2 rounded bg-white px-2 py-1.5 text-sm"><span className="font-mono text-xs text-slate-400">{i + 1}</span><span className="break-words">{row.error ? <span className="text-amber-700">อ่านไม่สำเร็จ ({row.error})</span> : row.text || <span className="italic text-slate-400">ไม่พบข้อความ</span>}</span></div>)}
                 {!run.rows.length && <p className="text-sm text-slate-400">ไม่มีกรอบให้ OCR</p>}
               </div>
-            </details>
+            </details></>}
           </div>;
         })}
       </div>
@@ -101,24 +104,59 @@ function MethodResults({ detector, title, color }: { detector: Detector; title: 
 
 export default function Page() {
   const [file, setFile] = useState<File | null>(null);
+  const [pageCount, setPageCount] = useState(1);
+  const [pageIndex, setPageIndex] = useState(0);
   const [alpha, setAlpha] = useState(0.3);
   const [result, setResult] = useState<CompareResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [showCraft, setShowCraft] = useState(true);
   const [showProjection, setShowProjection] = useState(true);
+
+  async function selectFile(nextFile: File | null) {
+    setFile(nextFile); setResult(null); setError(""); setPageCount(1); setPageIndex(0);
+    if (!nextFile?.name.toLowerCase().endsWith(".pdf")) return;
+    const infoBody = new FormData(); infoBody.append("file", nextFile);
+    try {
+      const response = await fetch("/api/page/pdf-info", { method: "POST", body: infoBody });
+      if (!response.ok) throw new Error("อ่านจำนวนหน้าใน PDF ไม่สำเร็จ");
+      const data: unknown = await response.json();
+      if (!isRecord(data) || typeof data.page_count !== "number" || data.page_count < 1) throw new Error("ไฟล์ PDF ไม่มีหน้าที่อ่านได้");
+      setPageCount(data.page_count);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "อ่านไฟล์ PDF ไม่สำเร็จ"); }
+  }
 
   async function compare() {
     if (!file) return;
     setBusy(true); setError(""); setResult(null);
     try {
-      const compareBody = new FormData(); compareBody.append("file", file); compareBody.append("alpha", String(alpha));
+      const compareBody = new FormData(); compareBody.append("file", file); compareBody.append("alpha", String(alpha)); compareBody.append("page_index", String(pageIndex));
       const compareResponse = await fetch("/api/page/compare", { method: "POST", body: compareBody });
       if (!compareResponse.ok) throw new Error(await compareResponse.text());
       const comparePayload: unknown = await compareResponse.json();
-      setResult(parseCompareResult(comparePayload));
+      const detected = parseCompareResult(comparePayload);
+      setResult(detected);
+      for (const [method, detector] of [["craft", detected.craft], ["projection_adaptive", detected.projection_adaptive]] as const) {
+        for (const language of ["tha", "tha+eng"] as const) {
+          setProgress(`กำลังอ่าน OCR ${detector.label} · ${language}`);
+          const ocrBody = new FormData();
+          ocrBody.append("file", file);
+          ocrBody.append("boxes", JSON.stringify(detector.boxes));
+          ocrBody.append("language", language);
+          ocrBody.append("page_index", String(pageIndex));
+          const ocrResponse = await fetch("/api/page/ocr", { method: "POST", body: ocrBody });
+          if (!ocrResponse.ok) throw new Error(await ocrResponse.text());
+          const ocrPayload: unknown = await ocrResponse.json();
+          const ocr = parseOcrRun(ocrPayload);
+          setResult((current) => current ? {
+            ...current,
+            [method]: { ...current[method], ocr: { ...current[method].ocr, [language]: ocr } },
+          } : current);
+        }
+      }
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setProgress(""); }
   }
 
   return (
@@ -132,23 +170,24 @@ export default function Page() {
       <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 md:px-7">
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
-          <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
-            <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF (ประมวลผลหน้าแรก)</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setResult(null); setError(""); }} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
+          <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_150px_180px_auto] lg:items-end">
+            <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
             <label className="space-y-1.5 text-xs font-medium text-slate-500">Adaptive α <span className="font-mono text-slate-800">{alpha.toFixed(2)}</span><input className="mt-2 block w-full accent-blue-600" type="range" min="0.05" max="0.6" step="0.05" value={alpha} onChange={(event) => setAlpha(Number(event.target.value))} /></label>
+            {file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
             <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
           </div>
           <p className="mt-3 text-xs text-slate-400">กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · OCR ใช้ `tha` และ `tha+eng`</p>
         </section>
         {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
         {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ</p></div>}
-        {busy && <div className="flex min-h-48 items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white text-slate-500"><Loader2 className="h-5 w-5 animate-spin" />กำลังตรวจจับกรอบและลอง OCR `tha` / `tha+eng`…</div>}
+        {busy && <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลังตรวจจับกรอบข้อความ…"}</div>}
         {result && <>
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px · ปรับภาพให้พอดีกับพื้นที่แสดงผล</p></div><div className="flex flex-wrap gap-3 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
             <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} />
           </section>
-          <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} />
-          <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} />
+          <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} busy={busy} />
+          <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
         </>}
       </div>
     </main>
