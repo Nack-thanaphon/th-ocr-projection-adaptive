@@ -212,7 +212,7 @@ function MethodResults({ detector, title, color, busy }: { detector: Detector; t
           const run = detector.ocr[language];
           const recognized = run?.rows.filter((row) => row.text).length ?? 0;
           return <div key={language} className="rounded-lg bg-slate-50 p-3">
-            <div className="flex items-center justify-between gap-2"><h4 className="font-medium">Tesseract · {language}</h4><span className="text-xs text-slate-500">{run ? `OCR ${run.total_ms.toFixed(0)} ms · เฉลี่ย ${run.mean_ms.toFixed(1)} ms/กล่อง` : busy ? "กำลังอ่าน…" : "ยังไม่เริ่มอ่าน"}</span></div>
+            <div className="space-y-1"><h4 className="whitespace-nowrap font-medium">Tesseract · {language}</h4><p className="text-xs text-slate-500">{run ? `OCR ${run.total_ms.toFixed(0)} ms · เฉลี่ย ${run.mean_ms.toFixed(1)} ms/กล่อง` : busy ? "กำลังอ่าน…" : "ยังไม่เริ่มอ่าน"}</p></div>
             {run?.error && <p className="mt-2 text-xs text-amber-700">บางกล่อง OCR ไม่สำเร็จ ({run.error})</p>}
             {run && <><p className="mt-1 text-xs text-slate-500">อ่านข้อความได้ {recognized}/{run.rows.length} กล่อง</p>
             <details className="mt-2">
