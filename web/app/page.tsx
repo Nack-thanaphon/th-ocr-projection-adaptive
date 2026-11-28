@@ -4,7 +4,6 @@ import { useState } from "react";
 import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, Minus, Plus, RotateCcw, ScanText, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 
 import { LinePlayground } from "@/components/line-playground";
-import { ResearchSummary } from "@/components/research-summary";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 /* Per-box match score (0-100) between an OCR line and the ground-truth line in the same region. */
@@ -368,7 +367,6 @@ export default function Page() {
           </div>
         </section>}
         </>}
-        <ResearchSummary />
       </div>
     </main>
   );
