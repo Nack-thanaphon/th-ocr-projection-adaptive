@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, FileImage, FileText, Loader2, ScanText, SlidersHorizontal, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, ScanText, SlidersHorizontal, Upload } from "lucide-react";
 
+import { LinePlayground } from "@/components/line-playground";
 import { ResearchSummary } from "@/components/research-summary";
 
 type OcrRow = { text: string; ms: number; error?: string };
@@ -105,6 +106,7 @@ function MethodResults({ detector, title, color, busy }: { detector: Detector; t
 }
 
 export default function Page() {
+  const [mode, setMode] = useState<"line" | "document">("line");
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState(1);
   const [pageIndex, setPageIndex] = useState(0);
@@ -165,18 +167,23 @@ export default function Page() {
     <main className="min-h-screen bg-[#f3f5f8] text-slate-900">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-4 py-4 md:px-7">
-          <div className="flex items-center gap-3"><span className="rounded-xl bg-slate-900 p-2 text-white"><ScanText className="h-5 w-5" /></span><div><h1 className="text-lg font-semibold">TBR Playground</h1><p className="text-xs text-slate-500">เปรียบเทียบการตรวจจับกรอบข้อความในเอกสาร</p></div></div>
+          <div className="flex items-center gap-3"><span className="rounded-xl bg-slate-900 p-2 text-white"><ScanText className="h-5 w-5" /></span><div><h1 className="text-lg font-semibold">TBR Playground</h1><p className="text-xs text-slate-500">เปรียบเทียบกรอบข้อความไทยแบบบรรทัดและเอกสาร</p></div></div>
           <span className="flex items-center gap-2 text-sm text-slate-500">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />กำลังประมวลผล</> : <><CheckCircle2 className="h-4 w-4 text-emerald-600" />พร้อมใช้งาน</>}</span>
         </div>
       </header>
       <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 md:px-7">
+        <div className="grid max-w-xl grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+          <button onClick={() => setMode("line")} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${mode === "line" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Database className="h-4 w-4" />ชุดข้อมูลบรรทัด</button>
+          <button onClick={() => setMode("document")} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${mode === "document" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><FileText className="h-4 w-4" />เอกสาร / PDF</button>
+        </div>
+        {mode === "line" ? <><LinePlayground /><ResearchSummary /></> : <>
         <p className="text-sm font-medium text-slate-600">เลือกเอกสาร → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR ภาษาไทยสองแบบ</p>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
           <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
             <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
             {file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
-            <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
+            <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
           </div>
           <details className="mt-3 rounded-lg border border-slate-200">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</summary>
@@ -195,6 +202,7 @@ export default function Page() {
           </section>
           <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} busy={busy} />
           <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
+        </>}
         </>}
       </div>
     </main>
