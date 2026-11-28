@@ -1,16 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, ScanText, SlidersHorizontal, Upload } from "lucide-react";
 
-import { LinePlayground } from "@/components/line-playground";
 import { ResearchSummary } from "@/components/research-summary";
 
 type OcrRow = { text: string; ms: number; error?: string };
 type OcrRun = { rows: OcrRow[]; total_ms: number; mean_ms: number; error: string | null };
 type Language = "tha" | "tha+eng";
 type Detector = { label: string; boxes: number[][]; ms: number; error: string | null; ocr: Partial<Record<Language, OcrRun>> };
-type CompareResult = { image: string; width: number; height: number; name: string; craft: Detector; projection_adaptive: Detector };
+type GroundTruth = { label: string; boxes: number[][] };
+type CompareResult = { image: string; width: number; height: number; name: string; ground_truth: GroundTruth; craft: Detector; projection_adaptive: Detector };
+type DatasetItem = { id: string; split: "train" | "test"; annotation_count: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -50,21 +51,30 @@ function parseDetector(value: unknown): Detector {
 
 function parseCompareResult(value: unknown): CompareResult {
   if (!isRecord(value) || typeof value.image !== "string" || typeof value.width !== "number" ||
-      typeof value.height !== "number" || typeof value.name !== "string") {
+      typeof value.height !== "number" || typeof value.name !== "string" || !isRecord(value.ground_truth) ||
+      typeof value.ground_truth.label !== "string" || !Array.isArray(value.ground_truth.boxes)) {
     throw new Error("รูปแบบผลเปรียบเทียบไม่ถูกต้อง");
   }
+  const groundTruthBoxes = value.ground_truth.boxes.map((box): number[] => {
+    if (!Array.isArray(box) || box.length !== 4 || !box.every((coordinate) => typeof coordinate === "number")) {
+      throw new Error("พิกัดกรอบเฉลยไม่ถูกต้อง");
+    }
+    return box;
+  });
   return { image: value.image, width: value.width, height: value.height, name: value.name,
+    ground_truth: { label: value.ground_truth.label, boxes: groundTruthBoxes },
     craft: parseDetector(value.craft), projection_adaptive: parseDetector(value.projection_adaptive) };
 }
 
 const COLORS = { craft: "#2563eb", projection: "#16a34a" };
 
-function DocumentPreview({ data, showCraft, showProjection }: { data: CompareResult; showCraft: boolean; showProjection: boolean }) {
+function DocumentPreview({ data, showCraft, showProjection, showGroundTruth }: { data: CompareResult; showCraft: boolean; showProjection: boolean; showGroundTruth: boolean }) {
   const stroke = Math.max(4, data.width / 350);
   return (
     <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
       <img src={data.image} alt="เอกสารที่อัปโหลด" className="block max-h-[65vh] max-w-full object-contain" />
       <svg viewBox={`0 0 ${data.width} ${data.height}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+        {showGroundTruth && data.ground_truth.boxes.map(([x, y, w, h], i) => <rect key={`g-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke="#f59e0b" strokeWidth={stroke} strokeDasharray={`${stroke * 1.5} ${stroke * 1.5}`} />)}
         {showCraft && data.craft.boxes.map(([x, y, w, h], i) => <rect key={`c-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.craft} strokeWidth={stroke} />)}
         {showProjection && data.projection_adaptive.boxes.map(([x, y, w, h], i) => <rect key={`p-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.projection} strokeWidth={stroke} strokeDasharray={`${stroke * 3} ${stroke * 1.5}`} />)}
       </svg>
@@ -106,7 +116,9 @@ function MethodResults({ detector, title, color, busy }: { detector: Detector; t
 }
 
 export default function Page() {
-  const [mode, setMode] = useState<"line" | "document">("line");
+  const [source, setSource] = useState<"dataset" | "manual">("dataset");
+  const [datasetItems, setDatasetItems] = useState<DatasetItem[]>([]);
+  const [datasetSelection, setDatasetSelection] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState(1);
   const [pageIndex, setPageIndex] = useState(0);
@@ -117,6 +129,22 @@ export default function Page() {
   const [error, setError] = useState("");
   const [showCraft, setShowCraft] = useState(true);
   const [showProjection, setShowProjection] = useState(true);
+  const [showGroundTruth, setShowGroundTruth] = useState(true);
+
+  const selectedDataset = useMemo(() => datasetItems.find((item) => `${item.split}:${item.id}` === datasetSelection) ?? null,
+    [datasetItems, datasetSelection]);
+
+  useEffect(() => {
+    fetch("/api/page/dataset").then(async (response) => {
+      if (!response.ok) throw new Error("โหลดรายการ Dataset ไม่สำเร็จ");
+      const value: unknown = await response.json();
+      if (!Array.isArray(value)) throw new Error("รูปแบบรายการ Dataset ไม่ถูกต้อง");
+      const items = value.filter((item): item is DatasetItem => isRecord(item) && typeof item.id === "string" &&
+        (item.split === "train" || item.split === "test") && typeof item.annotation_count === "number");
+      setDatasetItems(items);
+      if (items[0]) setDatasetSelection(`${items[0].split}:${items[0].id}`);
+    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+  }, []);
 
   async function selectFile(nextFile: File | null) {
     setFile(nextFile); setResult(null); setError(""); setPageCount(1); setPageIndex(0);
@@ -132,10 +160,17 @@ export default function Page() {
   }
 
   async function compare() {
-    if (!file) return;
+    if (source === "manual" && !file) return;
+    if (source === "dataset" && !selectedDataset) return;
     setBusy(true); setError(""); setResult(null);
     try {
-      const compareBody = new FormData(); compareBody.append("file", file); compareBody.append("alpha", String(alpha)); compareBody.append("page_index", String(pageIndex));
+      const compareBody = new FormData();
+      compareBody.append("alpha", String(alpha)); compareBody.append("page_index", String(pageIndex));
+      if (source === "manual" && file) compareBody.append("file", file);
+      if (source === "dataset" && selectedDataset) {
+        compareBody.append("dataset_split", selectedDataset.split);
+        compareBody.append("dataset_id", selectedDataset.id);
+      }
       const compareResponse = await fetch("/api/page/compare", { method: "POST", body: compareBody });
       if (!compareResponse.ok) throw new Error(await compareResponse.text());
       const comparePayload: unknown = await compareResponse.json();
@@ -145,7 +180,11 @@ export default function Page() {
         for (const language of ["tha", "tha+eng"] as const) {
           setProgress(`กำลังอ่าน OCR ${detector.label} · ${language}`);
           const ocrBody = new FormData();
-          ocrBody.append("file", file);
+          if (source === "manual" && file) ocrBody.append("file", file);
+          if (source === "dataset" && selectedDataset) {
+            ocrBody.append("dataset_split", selectedDataset.split);
+            ocrBody.append("dataset_id", selectedDataset.id);
+          }
           ocrBody.append("boxes", JSON.stringify(detector.boxes));
           ocrBody.append("language", language);
           ocrBody.append("page_index", String(pageIndex));
@@ -173,36 +212,34 @@ export default function Page() {
       </header>
       <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 md:px-7">
         <div className="grid max-w-xl grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
-          <button onClick={() => setMode("line")} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${mode === "line" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Database className="h-4 w-4" />ชุดข้อมูลบรรทัด</button>
-          <button onClick={() => setMode("document")} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${mode === "document" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><FileText className="h-4 w-4" />เอกสาร / PDF</button>
+          <button onClick={() => { setSource("dataset"); setResult(null); setError(""); }} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${source === "dataset" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Database className="h-4 w-4" />Dataset</button>
+          <button onClick={() => { setSource("manual"); setResult(null); setError(""); }} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${source === "manual" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Upload className="h-4 w-4" />Manual</button>
         </div>
-        {mode === "line" ? <><LinePlayground /><ResearchSummary /></> : <>
-        <p className="text-sm font-medium text-slate-600">เลือกเอกสาร → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR ภาษาไทยสองแบบ</p>
+        <p className="text-sm font-medium text-slate-600">{source === "dataset" ? "เลือกเอกสารจาก Dataset → เทียบกรอบเฉลย, CRAFT และ Projection + Adaptive → ดูผล OCR" : "อัปโหลดรูปหรือ PDF → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR"}</p>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
           <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
-            <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
-            {file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
-            <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
+            {source === "dataset" ? <label className="space-y-1.5 text-xs font-medium text-slate-500">เลือกเอกสารจาก Dataset ({datasetItems.length} ไฟล์)<select className="mt-1 block h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={datasetSelection} onChange={(event) => { setDatasetSelection(event.target.value); setResult(null); }}><optgroup label="Testing">{datasetItems.filter((item) => item.split === "test").map((item) => <option key={`test:${item.id}`} value={`test:${item.id}`}>test · {item.id} · {item.annotation_count} กล่องเฉลย</option>)}</optgroup><optgroup label="Training">{datasetItems.filter((item) => item.split === "train").map((item) => <option key={`train:${item.id}`} value={`train:${item.id}`}>train · {item.id} · {item.annotation_count} กล่องเฉลย</option>)}</optgroup></select></label> : <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>}
+            {source === "manual" && file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
+            <button onClick={compare} disabled={busy || (source === "manual" ? !file : !selectedDataset)} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
           </div>
           <details className="mt-3 rounded-lg border border-slate-200">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</summary>
             <label className="block space-y-2 border-t border-slate-100 px-3 py-3 text-xs font-medium text-slate-500">ระยะขยายกรอบตามความสูงบรรทัด (Adaptive α) <span className="font-mono text-slate-800">{alpha.toFixed(2)}</span><input className="block w-full max-w-md accent-blue-600" type="range" min="0.05" max="0.6" step="0.05" value={alpha} onChange={(event) => setAlpha(Number(event.target.value))} /></label>
           </details>
-          <p className="mt-3 text-xs text-slate-400">กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · OCR ใช้ `tha` และ `tha+eng`</p>
+          <p className="mt-3 text-xs text-slate-400">{source === "dataset" && "กรอบเส้นประสีส้ม = กรอบเฉลยจาก Dataset · "}กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · OCR ใช้ `tha` และ `tha+eng`</p>
         </section>
         <ResearchSummary />
         {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
-        {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ</p></div>}
+        {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>{source === "dataset" ? "เลือกเอกสารจาก Dataset แล้วกดเปรียบเทียบ" : "อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ"}</p></div>}
         {busy && <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลังตรวจจับกรอบข้อความ…"}</div>}
         {result && <>
           <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px · ปรับภาพให้พอดีกับพื้นที่แสดงผล</p></div><div className="flex flex-wrap gap-3 text-sm"><label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
-            <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} />
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px · ปรับภาพให้พอดีกับพื้นที่แสดงผล</p></div><div className="flex flex-wrap gap-3 text-sm">{result.ground_truth.boxes.length > 0 && <label className="flex items-center gap-2"><input type="checkbox" checked={showGroundTruth} onChange={(event) => setShowGroundTruth(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />กรอบเฉลย ({result.ground_truth.boxes.length})</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
+            <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} showGroundTruth={showGroundTruth} />
           </section>
           <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} busy={busy} />
           <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
-        </>}
         </>}
       </div>
     </main>

@@ -18,6 +18,7 @@ from tbr.methods.adaptive import binarize_ink
 
 ROOT = Path(__file__).resolve().parent.parent
 SAMPLE = ROOT / "data/samples/dksh"
+DOCUMENT_DATASET = Path(os.getenv("DOCUMENT_DATASET_DIR", ROOT / "data/document-dataset"))
 router = APIRouter(prefix="/api/page")
 PAGES: dict[str, np.ndarray] = {}  # page_id -> BGR image (in-memory)
 
@@ -76,6 +77,62 @@ def register(img):
     return pid
 
 
+@lru_cache
+def document_dataset():
+    entries = {}
+    for split, folder in (("test", "testing_data"), ("train", "training_data")):
+        image_dir = DOCUMENT_DATASET / folder / "images"
+        annotation_dir = DOCUMENT_DATASET / folder / "annotations"
+        if not image_dir.is_dir():
+            continue
+        for image_path in sorted(image_dir.glob("*.png")):
+            annotation_path = annotation_dir / f"{image_path.stem}.json"
+            entries[(split, image_path.stem)] = (image_path, annotation_path)
+    return entries
+
+
+def dataset_entry(split: str, document_id: str):
+    entry = document_dataset().get((split, document_id))
+    if entry is None:
+        raise HTTPException(404, "ไม่พบเอกสารใน Dataset")
+    return entry
+
+
+def load_dataset_image(split: str, document_id: str):
+    image_path, _ = dataset_entry(split, document_id)
+    image = cv2.imread(str(image_path))
+    if image is None:
+        raise HTTPException(500, "อ่านรูปจาก Dataset ไม่สำเร็จ")
+    return image
+
+
+def dataset_boxes(split: str, document_id: str):
+    _, annotation_path = dataset_entry(split, document_id)
+    if not annotation_path.is_file():
+        return []
+    try:
+        form = json.loads(annotation_path.read_text())["form"]
+        return [[int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
+                for item in form for x0, y0, x1, y1 in [item["box"]]
+                if x1 > x0 and y1 > y0]
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return []
+
+
+@router.get("/dataset")
+def list_dataset():
+    result = []
+    for (split, document_id), (_, annotation_path) in document_dataset().items():
+        annotation_count = 0
+        if annotation_path.is_file():
+            try:
+                annotation_count = len(json.loads(annotation_path.read_text()).get("form", []))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
+        result.append({"id": document_id, "split": split, "annotation_count": annotation_count})
+    return result
+
+
 @router.get("/sample")
 def sample():
     img = cv2.imread(str(SAMPLE / "page1.png"))
@@ -127,12 +184,21 @@ def detect(page_id: str = Form(...), text_threshold: float = Form(0.7), low_text
 
 @router.post("/compare")
 async def compare(page_id: str | None = Form(None), page_index: int = Form(0), alpha: float = Form(0.3),
+                 dataset_split: str | None = Form(None), dataset_id: str | None = Form(None),
                  file: UploadFile | None = File(None)):
     """Compare full-page CRAFT boxes with projection boxes refined by adaptive padding."""
     if file is not None:
         img = load_upload(await file.read(), file.filename or "", page_index)
+        name = file.filename or "เอกสารที่อัปโหลด"
+        ground_truth_boxes = []
+    elif dataset_split and dataset_id:
+        img = load_dataset_image(dataset_split, dataset_id)
+        name = f"Dataset · {dataset_split} · {dataset_id}"
+        ground_truth_boxes = dataset_boxes(dataset_split, dataset_id)
     else:
         img = PAGES.get(page_id or "")
+        name = "เอกสารที่อัปโหลด"
+        ground_truth_boxes = []
     if img is None:
         raise HTTPException(404, "page expired — upload again")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -192,7 +258,8 @@ async def compare(page_id: str | None = Form(None), page_index: int = Form(0), a
 
     return {
         "image": b64(img), "width": width, "height": height,
-        "name": (file.filename or "เอกสารที่อัปโหลด") if file is not None else "เอกสารที่อัปโหลด",
+        "name": name,
+        "ground_truth": {"label": "กรอบเฉลยจาก Dataset", "boxes": ground_truth_boxes},
         "craft": {"label": "CRAFT", "boxes": craft_boxes, "ms": craft_ms,
                   "error": craft_error},
         "projection_adaptive": {"label": f"Projection + Adaptive (α={alpha:.2f})",
@@ -202,8 +269,9 @@ async def compare(page_id: str | None = Form(None), page_index: int = Form(0), a
 
 
 @router.post("/ocr")
-async def recognize_boxes(file: UploadFile = File(...), boxes: str = Form(...),
-                          language: str = Form(...), page_index: int = Form(0)):
+async def recognize_boxes(boxes: str = Form(...), language: str = Form(...), page_index: int = Form(0),
+                          dataset_split: str | None = Form(None), dataset_id: str | None = Form(None),
+                          file: UploadFile | None = File(None)):
     """OCR a detector's boxes in one language; keep each web request below proxy time limits."""
     if language not in ("tha", "tha+eng"):
         raise HTTPException(400, "language must be tha or tha+eng")
@@ -216,7 +284,12 @@ async def recognize_boxes(file: UploadFile = File(...), boxes: str = Form(...),
     except (ValueError, TypeError, json.JSONDecodeError):
         raise HTTPException(400, "invalid box coordinates")
 
-    img = load_upload(await file.read(), file.filename or "", page_index)
+    if file is not None:
+        img = load_upload(await file.read(), file.filename or "", page_index)
+    elif dataset_split and dataset_id:
+        img = load_dataset_image(dataset_split, dataset_id)
+    else:
+        raise HTTPException(400, "ต้องเลือกเอกสารจาก Dataset หรืออัปโหลดไฟล์")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     height, width = gray.shape
 
