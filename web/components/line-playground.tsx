@@ -17,6 +17,8 @@ type Result = { method: Method; params: Record<string, number>; box: Box; crop: 
 type RunResponse = { base_box: Box; width: number; height: number; image: string | null; results: Result[] };
 
 const METHODS: Method[] = ["original", "symmetric", "asymmetric", "adaptive"];
+const SOURCES: BoxSource[] = ["craft", "tight"];
+const SOURCE_LABELS: Record<BoxSource, string> = { craft: "CRAFT", tight: "กรอบแคบ (tight)" };
 const METHOD_LABELS: Record<Method, string> = {
   original: "กรอบเดิม",
   symmetric: "ขยายเท่ากัน",
@@ -83,17 +85,19 @@ export function LinePlayground() {
   const [image, setImage] = useState("");
   const [groundTruth, setGroundTruth] = useState("");
   const [language, setLanguage] = useState<Language>("tha+eng");
-  const [boxSource, setBoxSource] = useState<BoxSource>("tight");
+  const [viewSource, setViewSource] = useState<BoxSource>("craft");
   const [r, setR] = useState(0.1);
   const [rt, setRt] = useState(0.2);
   const [rb, setRb] = useState(0.1);
   const [alpha, setAlpha] = useState(0.3);
-  const [response, setResponse] = useState<RunResponse | null>(null);
+  const [responses, setResponses] = useState<Partial<Record<BoxSource, RunResponse>>>({});
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const sequence = useRef(0);
   const captureRef = useRef<HTMLDivElement>(null);
+  const response = responses[viewSource] ?? null;
 
   useEffect(() => {
     fetch("/api/samples").then(async (result) => {
@@ -122,38 +126,45 @@ export function LinePlayground() {
     const current = ++sequence.current;
     setBusy(true);
     setError("");
+    setResponses({});
     try {
-      const body = new FormData();
-      body.append("sample_index", String(sampleIndex));
-      body.append("compare", "true");
-      body.append("r", String(r));
-      body.append("rt", String(rt));
-      body.append("rb", String(rb));
-      body.append("alpha", String(alpha));
-      body.append("lang", language);
-      body.append("gt", groundTruth);
-      body.append("box_source", boxSource);
-      const result = await fetch("/api/run", { method: "POST", body });
-      if (!result.ok) throw new Error(await result.text());
-      const parsed = parseRunResponse(await result.json());
-      if (current === sequence.current) setResponse(parsed);
+      for (const source of SOURCES) {
+        setProgress(`กำลัง OCR กรอบ ${SOURCE_LABELS[source]}…`);
+        const body = new FormData();
+        body.append("sample_index", String(sampleIndex));
+        body.append("compare", "true");
+        body.append("r", String(r));
+        body.append("rt", String(rt));
+        body.append("rb", String(rb));
+        body.append("alpha", String(alpha));
+        body.append("lang", language);
+        body.append("gt", groundTruth);
+        body.append("box_source", source);
+        const result = await fetch("/api/run", { method: "POST", body });
+        if (!result.ok) throw new Error(await result.text());
+        const parsed = parseRunResponse(await result.json());
+        if (current !== sequence.current) return;
+        setResponses((previous) => ({ ...previous, [source]: parsed }));
+      }
     } catch (cause) {
       if (current === sequence.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (current === sequence.current) setBusy(false);
+      if (current === sequence.current) { setBusy(false); setProgress(""); }
     }
-  }, [alpha, boxSource, groundTruth, language, r, rb, rt, sampleIndex, samples.length]);
+  }, [alpha, groundTruth, language, r, rb, rt, sampleIndex, samples.length]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void run(), 350);
     return () => window.clearTimeout(timer);
   }, [run]);
 
+  const rows = SOURCES.flatMap((source) => (responses[source]?.results ?? []).map((result) => ({ source, result })));
+
   const bestCer = useMemo(() => {
-    const values = response?.results.flatMap((result) => result.engines.map((engine) => engine.cer))
-      .filter((value): value is number => value !== null) ?? [];
+    const values = rows.flatMap(({ result }) => result.engines.map((engine) => engine.cer))
+      .filter((value): value is number => value !== null);
     return values.length ? Math.min(...values) : null;
-  }, [response]);
+  }, [rows]);
 
   async function saveImage() {
     if (!captureRef.current) return;
@@ -182,8 +193,8 @@ export function LinePlayground() {
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="font-semibold">ชุดข้อมูลบรรทัด — เปรียบเทียบกรอบ 4 วิธี</h2>
-          <p className="mt-1 text-sm text-slate-500">เลือกบรรทัด → ดูกรอบ 4 แบบ → เทียบข้อความที่ Tesseract อ่านได้ (วัดผลด้วย CER/WER)</p></div>
-        <span className="inline-flex items-center gap-2 text-sm text-slate-500">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />กำลัง OCR…</> : <><CheckCircle2 className="h-4 w-4 text-emerald-600" />พร้อมใช้งาน</>}</span>
+          <p className="mt-1 text-sm text-slate-500">เลือกบรรทัด → ดูผล OCR ของกรอบ CRAFT และกรอบแคบ → เทียบข้อความที่ Tesseract อ่านได้ (วัดผลด้วย CER/WER)</p></div>
+        <span className="inline-flex items-center gap-2 text-sm text-slate-500">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลัง OCR…"}</> : <><CheckCircle2 className="h-4 w-4 text-emerald-600" />พร้อมใช้งาน</>}</span>
       </div>
       <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_auto] xl:items-end">
         <div className="space-y-1.5 text-xs font-medium text-slate-500">
@@ -209,10 +220,10 @@ export function LinePlayground() {
           {slider("ขยายขอบล่าง", rb, setRb, 0.8)}
           {slider("ขยายตามความสูง (α)", alpha, setAlpha, 1)}
           <div className="space-y-2 text-xs font-medium text-slate-500">
-            <span>แหล่งกรอบเริ่มต้น</span>
-            <Select value={boxSource} onValueChange={(value) => setBoxSource(value as BoxSource)}>
+            <span>แหล่งกรอบสำหรับภาพด้านล่าง</span>
+            <Select value={viewSource} onValueChange={(value) => setViewSource(value as BoxSource)}>
               <SelectTrigger className="h-9 w-full rounded-lg border-slate-200 text-sm"><SelectValue /></SelectTrigger>
-              <SelectContent><SelectItem value="tight">กรอบเริ่มต้นที่แคบ</SelectItem><SelectItem value="craft">กรอบจาก CRAFT</SelectItem></SelectContent>
+              <SelectContent><SelectItem value="craft">CRAFT</SelectItem><SelectItem value="tight">กรอบแคบ (tight)</SelectItem></SelectContent>
             </Select>
           </div>
         </div>
@@ -224,17 +235,19 @@ export function LinePlayground() {
 
     {error && <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
     {!response && !busy && <div className="flex min-h-40 items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white text-sm text-slate-400">กำลังโหลดชุดข้อมูลบรรทัด…</div>}
+
+    {rows.length > 0 && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100 px-4 py-3"><h2 className="font-semibold">ผล OCR · {language}</h2></div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-3">กรอบเริ่มต้น</th><th className="px-4 py-3">วิธี</th><th className="px-4 py-3">พารามิเตอร์</th><th className="px-4 py-3">กรอบ (x,y,w,h)</th><th className="px-4 py-3 text-right">CER</th><th className="px-4 py-3 text-right">WER</th><th className="px-4 py-3 text-right">เวลา</th><th className="px-4 py-3">ข้อความที่อ่านได้</th></tr></thead>
+        <tbody>{rows.map(({ source, result }) => { const engine = result.engines[0]; const best = engine?.cer !== null && engine?.cer === bestCer; return <tr key={`${source}-${result.method}`} className={`border-t border-slate-100 ${best ? "bg-emerald-50" : ""}`}><td className="px-4 py-3 font-medium text-slate-600">{SOURCE_LABELS[source]}</td><td className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[result.method] }} />{METHOD_LABELS[result.method]}{best && <Trophy className="h-4 w-4 text-emerald-600" />}</span></td><td className="px-4 py-3 font-mono text-xs">{Object.entries(result.params).map(([key, value]) => `${key}=${value}`).join(", ") || "–"}</td><td className="px-4 py-3 font-mono text-xs">{result.box.join(",")}</td><td className="px-4 py-3 text-right font-mono">{engine?.cer?.toFixed(3) ?? "–"}</td><td className="px-4 py-3 text-right font-mono">{engine?.wer?.toFixed(3) ?? "–"}</td><td className="px-4 py-3 text-right font-mono text-xs">{engine ? `${engine.ms.toFixed(1)} ms` : "–"}</td><td className="max-w-lg px-4 py-3">{engine?.error ? <span className="text-red-600">{engine.error}</span> : engine?.hyp || <span className="italic text-slate-400">ไม่พบข้อความ</span>}</td></tr>; })}</tbody></table></div>
+    </section>}
+
     {response && image && <div ref={captureRef} className="space-y-4 bg-[#f3f5f8]">
       <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">กรอบเปรียบเทียบ 4 วิธี</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">กรอบเปรียบเทียบ 4 วิธี · กรอบเริ่มต้น {SOURCE_LABELS[viewSource]}</h2>
           <button onClick={() => void saveImage()} disabled={saving} className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 text-sm font-medium text-white disabled:opacity-50">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}บันทึกรูปภาพ</button></div>
         <Overlay src={response.image ?? image} response={response} />
         <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-500"><span>เส้นประแดง = กรอบตั้งต้น</span>{METHODS.map((method) => <span key={method} className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS[method] }} />{METHOD_LABELS[method]}</span>)}</div>
-      </section>
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-4 py-3"><h2 className="font-semibold">ผล OCR · {language}</h2></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-3">วิธี</th><th className="px-4 py-3">พารามิเตอร์</th><th className="px-4 py-3">กรอบ (x,y,w,h)</th><th className="px-4 py-3 text-right">CER</th><th className="px-4 py-3 text-right">WER</th><th className="px-4 py-3 text-right">เวลา</th><th className="px-4 py-3">ข้อความที่อ่านได้</th></tr></thead>
-          <tbody>{response.results.map((result) => { const engine = result.engines[0]; const best = engine?.cer !== null && engine?.cer === bestCer; return <tr key={result.method} className={`border-t border-slate-100 ${best ? "bg-emerald-50" : ""}`}><td className="px-4 py-3 font-medium"><span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: COLORS[result.method] }} />{METHOD_LABELS[result.method]}{best && <Trophy className="h-4 w-4 text-emerald-600" />}</span></td><td className="px-4 py-3 font-mono text-xs">{Object.entries(result.params).map(([key, value]) => `${key}=${value}`).join(", ") || "–"}</td><td className="px-4 py-3 font-mono text-xs">{result.box.join(",")}</td><td className="px-4 py-3 text-right font-mono">{engine?.cer?.toFixed(3) ?? "–"}</td><td className="px-4 py-3 text-right font-mono">{engine?.wer?.toFixed(3) ?? "–"}</td><td className="px-4 py-3 text-right font-mono text-xs">{engine ? `${engine.ms.toFixed(1)} ms` : "–"}</td><td className="max-w-lg px-4 py-3">{engine?.error ? <span className="text-red-600">{engine.error}</span> : engine?.hyp || <span className="italic text-slate-400">ไม่พบข้อความ</span>}</td></tr>; })}</tbody></table></div>
       </section>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">{response.results.map((result) => { const engine = result.engines[0]; const best = engine?.cer !== null && engine?.cer === bestCer; return <article key={result.method} className={`rounded-2xl border bg-white p-4 shadow-sm ${best ? "border-emerald-500 ring-1 ring-emerald-500" : "border-slate-200"}`}><div className="flex items-center justify-between gap-2"><h3 className="flex items-center gap-2 font-semibold"><span className="h-3 w-3 rounded-full" style={{ background: COLORS[result.method] }} />{METHOD_LABELS[result.method]}</h3>{best && <span className="rounded bg-emerald-50 px-2 py-1 text-xs text-emerald-700">ดีที่สุด</span>}</div><div className="mt-3 rounded-lg border bg-slate-50 p-2"><img src={result.crop} alt={`ผล ${METHOD_LABELS[result.method]}`} className="max-h-24 w-full object-contain" /></div><p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm">{engine?.hyp || "(ว่าง)"}</p></article>; })}</div>
     </div>}
