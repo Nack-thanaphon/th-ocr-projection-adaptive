@@ -5,6 +5,7 @@ import { Play, Loader2, Download, Table2, Gauge, Hash, AlertCircle, ListChecks }
 import { toPng } from "html-to-image";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "";
 interface Row { line_id: string; category: string; cer: number; ms: number; hyp: string; ref: string }
@@ -56,8 +57,8 @@ export function BatchView({ boxSource, engine, method, category, r, rt, rb, alph
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <label className="flex items-center gap-2">Lines <select value={filter} onChange={(e) => setFilter(e.target.value)} className="rounded-md border bg-white px-2 py-2 text-sm"><option value="all">all</option><option value="errors_only">errors_only (original CER &gt; 0)</option></select></label>
-        <label className="flex items-center gap-2">Split <select value={split} onChange={(e) => setSplit(e.target.value)} className="rounded-md border bg-white px-2 py-2 text-sm"><option value="all">all</option><option value="tune">tune (50%)</option><option value="test">test / held-out (50%)</option></select></label>
+        <label className="flex items-center gap-2">Lines <Select value={filter} onValueChange={setFilter}><SelectTrigger className="h-9 w-52"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">all</SelectItem><SelectItem value="errors_only">errors_only (original CER &gt; 0)</SelectItem></SelectContent></Select></label>
+        <label className="flex items-center gap-2">Split <Select value={split} onValueChange={setSplit}><SelectTrigger className="h-9 w-52"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">all</SelectItem><SelectItem value="tune">tune (50%)</SelectItem><SelectItem value="test">test / held-out (50%)</SelectItem></SelectContent></Select></label>
         <span className="text-muted-foreground">box <b>{boxSource}</b></span>
       </div>
       <div className="flex flex-wrap items-center gap-2">

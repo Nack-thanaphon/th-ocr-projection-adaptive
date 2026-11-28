@@ -106,17 +106,33 @@ def load_dataset_image(split: str, document_id: str):
     return image
 
 
-def dataset_boxes(split: str, document_id: str):
+def dataset_items(split: str, document_id: str):
+    """Annotation entries as {box:[x,y,w,h], text:str, label:str} in reading order."""
     _, annotation_path = dataset_entry(split, document_id)
     if not annotation_path.is_file():
         return []
     try:
         form = json.loads(annotation_path.read_text())["form"]
-        return [[int(x0), int(y0), int(x1 - x0), int(y1 - y0)]
-                for item in form for x0, y0, x1, y1 in [item["box"]]
-                if x1 > x0 and y1 > y0]
     except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return []
+    items = []
+    for item in form:
+        try:
+            x0, y0, x1, y1 = item["box"]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if x1 <= x0 or y1 <= y0:
+            continue
+        items.append({
+            "box": [int(x0), int(y0), int(x1 - x0), int(y1 - y0)],
+            "text": str(item.get("text", "")),
+            "label": str(item.get("label", "")),
+        })
+    return items
+
+
+def dataset_boxes(split: str, document_id: str):
+    return [item["box"] for item in dataset_items(split, document_id)]
 
 
 @router.get("/dataset")
@@ -131,6 +147,46 @@ def list_dataset():
                 pass
         result.append({"id": document_id, "split": split, "annotation_count": annotation_count})
     return result
+
+
+class AnnotateBox(BaseModel):
+    box: list[int]
+    text: str = ""
+    label: str = "question"
+
+
+class AnnotateReq(BaseModel):
+    split: str
+    id: str
+    boxes: list[AnnotateBox]
+
+
+@router.post("/dataset/annotate")
+def annotate_dataset(req: AnnotateReq):
+    """Persist edited ground-truth boxes into the dataset annotation JSON."""
+    if req.split not in ("train", "test"):
+        raise HTTPException(400, "split ต้องเป็น train หรือ test")
+    _, annotation_path = dataset_entry(req.split, req.id)
+    try:
+        payload = json.loads(annotation_path.read_text()) if annotation_path.is_file() else {}
+    except (ValueError, json.JSONDecodeError):
+        payload = {}
+    form = []
+    for item in req.boxes:
+        x, y, width, height = item.box
+        if width <= 0 or height <= 0:
+            continue
+        form.append({
+            "box": [int(x), int(y), int(x + width), int(y + height)],
+            "text": item.text,
+            "label": item.label or "question",
+        })
+    payload["form"] = form
+    annotation_path.parent.mkdir(parents=True, exist_ok=True)
+    annotation_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    dataset_items.cache_clear() if hasattr(dataset_items, "cache_clear") else None
+    document_dataset.cache_clear()
+    return {"ok": True, "count": len(form)}
 
 
 @router.get("/sample")
@@ -190,15 +246,16 @@ async def compare(page_id: str | None = Form(None), page_index: int = Form(0), a
     if file is not None:
         img = load_upload(await file.read(), file.filename or "", page_index)
         name = file.filename or "เอกสารที่อัปโหลด"
-        ground_truth_boxes = []
+        ground_truth_items = []
     elif dataset_split and dataset_id:
         img = load_dataset_image(dataset_split, dataset_id)
         name = f"Dataset · {dataset_split} · {dataset_id}"
-        ground_truth_boxes = dataset_boxes(dataset_split, dataset_id)
+        ground_truth_items = dataset_items(dataset_split, dataset_id)
     else:
         img = PAGES.get(page_id or "")
         name = "เอกสารที่อัปโหลด"
-        ground_truth_boxes = []
+        ground_truth_items = []
+    ground_truth_boxes = [item["box"] for item in ground_truth_items]
     if img is None:
         raise HTTPException(404, "page expired — upload again")
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -259,7 +316,11 @@ async def compare(page_id: str | None = Form(None), page_index: int = Form(0), a
     return {
         "image": b64(img), "width": width, "height": height,
         "name": name,
-        "ground_truth": {"label": "กรอบเฉลยจาก Dataset", "boxes": ground_truth_boxes},
+        "ground_truth": {"label": "กรอบเฉลยจาก Dataset", "boxes": ground_truth_boxes,
+                         "texts": [item["text"] for item in ground_truth_items],
+                         "labels": [item["label"] for item in ground_truth_items]},
+        "source": {"kind": "dataset" if (dataset_split and dataset_id) else "manual",
+                   "split": dataset_split, "id": dataset_id},
         "craft": {"label": "CRAFT", "boxes": craft_boxes, "ms": craft_ms,
                   "error": craft_error},
         "projection_adaptive": {"label": f"Projection + Adaptive (α={alpha:.2f})",
