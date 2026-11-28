@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { AlertCircle, CheckCircle2, Cpu, FileImage, FileText, Loader2, ScanText, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileImage, FileText, Loader2, ScanText, SlidersHorizontal, Upload } from "lucide-react";
+
+import { ResearchSummary } from "@/components/research-summary";
 
 type OcrRow = { text: string; ms: number; error?: string };
 type OcrRun = { rows: OcrRow[]; total_ms: number; mean_ms: number; error: string | null };
@@ -168,16 +170,21 @@ export default function Page() {
         </div>
       </header>
       <div className="mx-auto max-w-[1500px] space-y-4 px-4 py-5 md:px-7">
+        <p className="text-sm font-medium text-slate-600">เลือกเอกสาร → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR ภาษาไทยสองแบบ</p>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
-          <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_150px_180px_auto] lg:items-end">
+          <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
             <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
-            <label className="space-y-1.5 text-xs font-medium text-slate-500">Adaptive α <span className="font-mono text-slate-800">{alpha.toFixed(2)}</span><input className="mt-2 block w-full accent-blue-600" type="range" min="0.05" max="0.6" step="0.05" value={alpha} onChange={(event) => setAlpha(Number(event.target.value))} /></label>
             {file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
             <button onClick={compare} disabled={!file || busy} className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
           </div>
+          <details className="mt-3 rounded-lg border border-slate-200">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</summary>
+            <label className="block space-y-2 border-t border-slate-100 px-3 py-3 text-xs font-medium text-slate-500">ระยะขยายกรอบตามความสูงบรรทัด (Adaptive α) <span className="font-mono text-slate-800">{alpha.toFixed(2)}</span><input className="block w-full max-w-md accent-blue-600" type="range" min="0.05" max="0.6" step="0.05" value={alpha} onChange={(event) => setAlpha(Number(event.target.value))} /></label>
+          </details>
           <p className="mt-3 text-xs text-slate-400">กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · OCR ใช้ `tha` และ `tha+eng`</p>
         </section>
+        <ResearchSummary />
         {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
         {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ</p></div>}
         {busy && <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลังตรวจจับกรอบข้อความ…"}</div>}

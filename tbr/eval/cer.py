@@ -20,3 +20,10 @@ def levenshtein(a: str, b: str) -> int:
 def cer(hyp: str, ref: str) -> float:
     h, r = normalize(hyp), normalize(ref)
     return levenshtein(h, r) / max(1, len(r))
+
+
+def wer(hyp: str, ref: str) -> float:
+    """Word error rate using whitespace-delimited tokens."""
+    h = unicodedata.normalize("NFC", hyp).split()
+    r = unicodedata.normalize("NFC", ref).split()
+    return levenshtein(h, r) / max(1, len(r))

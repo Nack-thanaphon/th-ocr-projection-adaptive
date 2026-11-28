@@ -7,6 +7,7 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from run_experiment import crop  # noqa: E402
 from tbr.config import CFG  # noqa: E402
 from tbr.dataio.boxes import ink_boxes, load_items  # noqa: E402
-from tbr.eval.cer import cer  # noqa: E402
+from tbr.eval.cer import cer, wer  # noqa: E402
 from tbr.methods import METHODS  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
@@ -138,7 +139,7 @@ def sample(i: int):
                 neighbors=[list(o.tight_box) for o in items() if o.image == it.image and o is not it])
 
 
-def _run(gray, box0, neighbors, gt, r, rt, rb, alpha, methods, engines=("tesseract",)):
+def _run(gray, box0, neighbors, gt, r, rt, rb, alpha, methods, engines=("tesseract",), lang=None):
     params = {"original": {}, "symmetric": {"r": r}, "asymmetric": {"rt": rt, "rb": rb},
               "adaptive": {"alpha": alpha}}
     out = []
@@ -149,11 +150,12 @@ def _run(gray, box0, neighbors, gt, r, rt, rb, alpha, methods, engines=("tessera
                                                  neighbors=[tuple(n) for n in neighbors], **params[m]))
         img = crop(gray, box)
         with ThreadPoolExecutor(len(engines)) as ex:
-            ers = list(ex.map(lambda e: run_engine(e, img), engines))
+            ers = list(ex.map(lambda e: run_engine(e, img, lang=lang), engines))
         for e in ers:
             e["cer"] = round(cer(e["hyp"], gt), 4) if gt and gt.strip() and not e.get("error") else None
+            e["wer"] = round(wer(e["hyp"], gt), 4) if gt and gt.strip() and not e.get("error") else None
         p = ers[0]
-        out.append(dict(method=m, params=params[m], box=list(box), crop=b64png(img), hyp=p["hyp"], cer=p["cer"],
+        out.append(dict(method=m, params=params[m], box=list(box), crop=b64png(img), hyp=p["hyp"], cer=p["cer"], wer=p["wer"],
                         ms=p["ms"], engine=p["engine"], engines=ers))
     return out
 
@@ -191,6 +193,7 @@ def _boxes_only(gray, box0, neighbors, r, rt, rb, alpha, methods):
 async def preview(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
                   r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
                   alpha: float = Form(0.3), box_source: str = Form("tight"),
+                  lang: Literal["tha", "tha+eng"] = Form("tha+eng"),
                   box: str | None = Form(None), file: UploadFile | None = File(None)):
     """Realtime box geometry only — no OCR."""
     fb = await file.read() if file else None
@@ -205,6 +208,7 @@ async def preview(sample_index: int = Form(0), method: str = Form("adaptive"), c
 async def run(sample_index: int = Form(0), method: str = Form("adaptive"), compare: bool = Form(False),
               r: float = Form(0.10), rt: float = Form(0.20), rb: float = Form(0.10),
               alpha: float = Form(0.3), engine: str = Form("tesseract"), box_source: str = Form("tight"), gt: str | None = Form(None), box: str | None = Form(None),
+              lang: Literal["tha", "tha+eng"] = Form("tha+eng"),
               file: UploadFile | None = File(None)):
     """Single (method) or compare all 4. Dataset via sample_index, or upload `file`.
     box = 'x,y,w,h' optional override. gt overrides dataset GT if given."""
@@ -215,7 +219,7 @@ async def run(sample_index: int = Form(0), method: str = Form("adaptive"), compa
     engs = {"tesseract": ["tesseract"], "both": ["tesseract"]}.get(engine)
     if not engs:
         raise HTTPException(400, f"unknown engine {engine}")
-    res = _run(gray, box0, nb, gt, r, rt, rb, alpha, list(METHODS) if compare else [method], engs)
+    res = _run(gray, box0, nb, gt, r, rt, rb, alpha, list(METHODS) if compare else [method], engs, lang=lang)
     return dict(base_box=list(box0), width=gray.shape[1], height=gray.shape[0],
                 image=b64png(gray) if fb else None, results=res)
 

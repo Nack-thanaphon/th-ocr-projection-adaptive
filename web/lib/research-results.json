@@ -1,0 +1,54 @@
+{
+  "source": "held-out 30 บรรทัด · Tesseract 5.5.3 · PSM 7 · OEM 1",
+  "timing_ms": {
+    "craft_detect": 33.62,
+    "projection_detect": 0.12,
+    "adaptive_refine": 0.12
+  },
+  "heldout": [
+    {
+      "condition": "clean",
+      "detector": "CRAFT",
+      "tha": { "cer": 0.2375, "wer": 0.7415 },
+      "tha_eng": { "cer": 0.1007, "wer": 0.3597 },
+      "delta_cer": -0.1368,
+      "ci95": [-0.2653, -0.0383]
+    },
+    {
+      "condition": "clean",
+      "detector": "Projection + Adaptive",
+      "tha": { "cer": 0.2351, "wer": 0.6665 },
+      "tha_eng": { "cer": 0.0802, "wer": 0.2125 },
+      "delta_cer": -0.1549,
+      "ci95": [-0.3, -0.0428]
+    },
+    {
+      "condition": "tight",
+      "detector": "CRAFT",
+      "tha": { "cer": 0.3254, "wer": 0.8671 },
+      "tha_eng": { "cer": 0.175, "wer": 0.4103 },
+      "delta_cer": -0.1504,
+      "ci95": [-0.282, -0.0475]
+    },
+    {
+      "condition": "tight",
+      "detector": "Projection + Adaptive",
+      "tha": { "cer": 0.2847, "wer": 0.5907 },
+      "tha_eng": { "cer": 0.2184, "wer": 0.4311 },
+      "delta_cer": -0.0663,
+      "ci95": [-0.1404, -0.0079]
+    }
+  ],
+  "examples": [
+    {
+      "expected": "ตามข้อมูล Fitbit",
+      "tha": "ตามข้อมูล ทเพว11",
+      "tha_eng": "ตามข้อมูล Fitbit"
+    },
+    {
+      "expected": "และ Smart Watch",
+      "tha": "และ 5ทาล\"4 ลไฮท",
+      "tha_eng": "และ Smart Watch"
+    }
+  ]
+}
