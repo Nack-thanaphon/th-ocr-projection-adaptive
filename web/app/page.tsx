@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, Minus, Plus, RotateCcw, Save, ScanText, SlidersHorizontal, Trash2, Upload } from "lucide-react";
+import { useState } from "react";
+import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, Minus, Plus, RotateCcw, ScanText, SlidersHorizontal, Trash2, Upload } from "lucide-react";
 
+import { LinePlayground } from "@/components/line-playground";
 import { ResearchSummary } from "@/components/research-summary";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -36,7 +37,6 @@ type GroundTruth = { label: string; boxes: number[][]; texts: string[]; labels: 
 type Source = { kind: "dataset" | "manual"; split: string | null; id: string | null };
 type CompareResult = { image: string; width: number; height: number; name: string; ground_truth: GroundTruth; source: Source; craft: Detector; projection_adaptive: Detector };
 type GroundTruthItem = { box: number[]; text: string; label: string };
-type DatasetItem = { id: string; split: "train" | "test"; annotation_count: number };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -232,8 +232,6 @@ function MethodResults({ detector, title, color, busy }: { detector: Detector; t
 
 export default function Page() {
   const [source, setSource] = useState<"dataset" | "manual">("dataset");
-  const [datasetItems, setDatasetItems] = useState<DatasetItem[]>([]);
-  const [datasetSelection, setDatasetSelection] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [pageCount, setPageCount] = useState(1);
   const [pageIndex, setPageIndex] = useState(0);
@@ -248,23 +246,6 @@ export default function Page() {
   const [groundTruth, setGroundTruth] = useState<GroundTruthItem[]>([]);
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [editText, setEditText] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [saveNote, setSaveNote] = useState("");
-
-  const selectedDataset = useMemo(() => datasetItems.find((item) => `${item.split}:${item.id}` === datasetSelection) ?? null,
-    [datasetItems, datasetSelection]);
-
-  useEffect(() => {
-    fetch("/api/page/dataset").then(async (response) => {
-      if (!response.ok) throw new Error("โหลดรายการ Dataset ไม่สำเร็จ");
-      const value: unknown = await response.json();
-      if (!Array.isArray(value)) throw new Error("รูปแบบรายการ Dataset ไม่ถูกต้อง");
-      const items = value.filter((item): item is DatasetItem => isRecord(item) && typeof item.id === "string" &&
-        (item.split === "train" || item.split === "test") && typeof item.annotation_count === "number");
-      setDatasetItems(items);
-      if (items[0]) setDatasetSelection(`${items[0].split}:${items[0].id}`);
-    }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
-  }, []);
 
   async function selectFile(nextFile: File | null) {
     setFile(nextFile); setResult(null); setError(""); setPageCount(1); setPageIndex(0);
@@ -288,60 +269,32 @@ export default function Page() {
     if (editIndex === null) return;
     setGroundTruth((items) => items.map((item, i) => (i === editIndex ? { ...item, text: editText } : item)));
     setEditIndex(null);
-    setSaveNote("แก้ไขแล้ว — ยังไม่บันทึก");
   }
 
   function removeGroundTruth(index: number) {
     setGroundTruth((items) => items.filter((_, i) => i !== index));
     setEditIndex(null);
-    setSaveNote("แก้ไขแล้ว — ยังไม่บันทึก");
-  }
-
-  async function saveAnnotations() {
-    if (!result || result.source.kind !== "dataset" || !result.source.split || !result.source.id) return;
-    setSaving(true); setSaveNote("");
-    try {
-      const response = await fetch("/api/page/dataset/annotate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ split: result.source.split, id: result.source.id, boxes: groundTruth }),
-      });
-      if (!response.ok) throw new Error(await response.text());
-      setSaveNote(`บันทึกกล่องเฉลย ${groundTruth.length} กล่องลง Dataset แล้ว`);
-    } catch (cause) { setSaveNote(cause instanceof Error ? `บันทึกไม่สำเร็จ: ${cause.message}` : "บันทึกไม่สำเร็จ"); }
-    finally { setSaving(false); }
   }
 
   async function compare() {
-    if (source === "manual" && !file) return;
-    if (source === "dataset" && !selectedDataset) return;
+    if (!file) return;
     setBusy(true); setError(""); setResult(null);
     try {
       const compareBody = new FormData();
       compareBody.append("alpha", String(alpha)); compareBody.append("page_index", String(pageIndex));
-      if (source === "manual" && file) compareBody.append("file", file);
-      if (source === "dataset" && selectedDataset) {
-        compareBody.append("dataset_split", selectedDataset.split);
-        compareBody.append("dataset_id", selectedDataset.id);
-      }
+      compareBody.append("file", file);
       const compareResponse = await fetch("/api/page/compare", { method: "POST", body: compareBody });
       if (!compareResponse.ok) throw new Error(await compareResponse.text());
       const comparePayload: unknown = await compareResponse.json();
       const detected = parseCompareResult(comparePayload);
       setResult(detected);
       setEditIndex(null);
-      setSaveNote("");
-      setGroundTruth(detected.ground_truth.boxes.length > 0
-        ? detected.ground_truth.boxes.map((box, i) => ({ box, text: detected.ground_truth.texts[i] ?? "", label: detected.ground_truth.labels[i] ?? "question" }))
-        : detected.projection_adaptive.boxes.map((box) => ({ box, text: "", label: "question" })));
+      setGroundTruth(detected.projection_adaptive.boxes.map((box) => ({ box, text: "", label: "question" })));
       for (const [method, detector] of [["craft", detected.craft], ["projection_adaptive", detected.projection_adaptive]] as const) {
         for (const language of ["tha", "tha+eng"] as const) {
           setProgress(`กำลังอ่าน OCR ${detector.label} · ${language}`);
           const ocrBody = new FormData();
-          if (source === "manual" && file) ocrBody.append("file", file);
-          if (source === "dataset" && selectedDataset) {
-            ocrBody.append("dataset_split", selectedDataset.split);
-            ocrBody.append("dataset_id", selectedDataset.id);
-          }
+          ocrBody.append("file", file);
           ocrBody.append("boxes", JSON.stringify(detector.boxes));
           ocrBody.append("language", language);
           ocrBody.append("page_index", String(pageIndex));
@@ -372,13 +325,14 @@ export default function Page() {
           <button onClick={() => { setSource("dataset"); setResult(null); setGroundTruth([]); setError(""); }} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${source === "dataset" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Database className="h-4 w-4" />Dataset</button>
           <button onClick={() => { setSource("manual"); setResult(null); setGroundTruth([]); setError(""); }} className={`inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-semibold ${source === "manual" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Upload className="h-4 w-4" />Manual</button>
         </div>
-        <p className="text-sm font-medium text-slate-600">{source === "dataset" ? "เลือกเอกสารจาก Dataset → เทียบกรอบเฉลย, CRAFT และ Projection + Adaptive → ดูผล OCR" : "อัปโหลดรูปหรือ PDF → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR"}</p>
+        {source === "dataset" ? <LinePlayground /> : <>
+        <p className="text-sm font-medium text-slate-600">อัปโหลดรูปหรือ PDF → เทียบกรอบ CRAFT กับ Projection + Adaptive → ดูผล OCR</p>
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="mb-3"><h2 className="font-semibold">CRAFT เทียบกับ Projection + Adaptive</h2><p className="mt-1 text-sm text-slate-500">ตรวจจับกรอบข้อความทั้งหน้า แล้วเปรียบเทียบผล OCR ด้วย Tesseract ภาษาไทยสองชุด</p></div>
           <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
-            {source === "dataset" ? <div className="space-y-1.5 text-xs font-medium text-slate-500"><span>เลือกเอกสารจาก Dataset ({datasetItems.length} ไฟล์)</span><Select value={datasetSelection} onValueChange={(value) => { setDatasetSelection(value); setResult(null); setGroundTruth([]); }}><SelectTrigger className="mt-1 h-11 w-full rounded-lg border-slate-200 text-sm"><SelectValue placeholder="เลือกเอกสาร" /></SelectTrigger><SelectContent><div className="px-2 py-1.5 text-xs font-semibold text-slate-400">Testing</div>{datasetItems.filter((item) => item.split === "test").map((item) => <SelectItem key={`test:${item.id}`} value={`test:${item.id}`}>test · {item.id} · {item.annotation_count} กล่องเฉลย</SelectItem>)}<div className="px-2 py-1.5 text-xs font-semibold text-slate-400">Training</div>{datasetItems.filter((item) => item.split === "train").map((item) => <SelectItem key={`train:${item.id}`} value={`train:${item.id}`}>train · {item.id} · {item.annotation_count} กล่องเฉลย</SelectItem>)}</SelectContent></Select></div> : <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>}
-            {source === "manual" && file?.name.toLowerCase().endsWith(".pdf") && <div className="space-y-1.5 text-xs font-medium text-slate-500"><span>หน้า PDF</span><Select value={String(pageIndex)} onValueChange={(value) => { setPageIndex(Number(value)); setResult(null); setGroundTruth([]); }} disabled={pageCount < 2}><SelectTrigger className="mt-1 h-10 w-full rounded-lg border-slate-200 text-sm"><SelectValue /></SelectTrigger><SelectContent>{Array.from({ length: pageCount }, (_, index) => <SelectItem key={index} value={String(index)}>หน้า {index + 1} จาก {pageCount}</SelectItem>)}</SelectContent></Select></div>}
-            <button onClick={compare} disabled={busy || (source === "manual" ? !file : !selectedDataset)} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}Start OCR</button>
+            <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>
+            {file?.name.toLowerCase().endsWith(".pdf") && <div className="space-y-1.5 text-xs font-medium text-slate-500"><span>หน้า PDF</span><Select value={String(pageIndex)} onValueChange={(value) => { setPageIndex(Number(value)); setResult(null); setGroundTruth([]); }} disabled={pageCount < 2}><SelectTrigger className="mt-1 h-10 w-full rounded-lg border-slate-200 text-sm"><SelectValue /></SelectTrigger><SelectContent>{Array.from({ length: pageCount }, (_, index) => <SelectItem key={index} value={String(index)}>หน้า {index + 1} จาก {pageCount}</SelectItem>)}</SelectContent></Select></div>}
+            <button onClick={compare} disabled={busy || !file} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}Start OCR</button>
           </div>
           <details className="mt-3 rounded-lg border border-slate-200">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</summary>
@@ -386,9 +340,8 @@ export default function Page() {
           </details>
           <p className="mt-3 text-xs text-slate-400">กรอบเส้นประสีส้ม = กล่องเฉลย (แก้ไขได้) · กรอบสีน้ำเงิน = CRAFT · กรอบเส้นประสีเขียว = Projection + Adaptive · ตัวเลขบนกล่อง = ความแม่นเทียบกับเฉลย (tha+eng) · OCR ใช้ `tha` และ `tha+eng`</p>
         </section>
-        <ResearchSummary />
         {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
-        {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>{source === "dataset" ? "เลือกเอกสารจาก Dataset แล้วกด Start OCR" : "อัปโหลดรูปหรือ PDF เพื่อเริ่ม"}</p></div>}
+        {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>อัปโหลดรูปหรือ PDF เพื่อเริ่ม</p></div>}
         {busy && <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลังตรวจจับกรอบข้อความ…"}</div>}
         {result && <section className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:sticky lg:top-4">
@@ -396,13 +349,11 @@ export default function Page() {
             <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} showGroundTruth={showGroundTruth} groundTruth={groundTruth} onSelectGroundTruth={openEditor} />
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/50 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-amber-900">กล่องเฉลย ({groundTruth.length}){result.source.kind === "manual" && <span className="ml-2 text-xs font-normal text-amber-700">จากกรอบที่ตรวจจับได้ — คลิกกล่องเพื่อใส่ข้อความ</span>}</h3>
-                {result.source.kind === "dataset" && <button type="button" onClick={saveAnnotations} disabled={saving} className="inline-flex items-center gap-1.5 rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50">{saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}บันทึกกล่องเฉลย</button>}
+                <h3 className="text-sm font-semibold text-amber-900">กล่องเฉลย ({groundTruth.length})<span className="ml-2 text-xs font-normal text-amber-700">จากกรอบที่ตรวจจับได้ — คลิกกล่องเพื่อใส่ข้อความ</span></h3>
               </div>
-              {saveNote && <p className="mb-2 text-xs text-amber-800">{saveNote}</p>}
               {editIndex !== null && <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-300 bg-white p-2"><span className="text-xs font-medium text-slate-500">กล่องที่ {editIndex + 1}</span><input autoFocus value={editText} onChange={(event) => setEditText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") commitEdit(); if (event.key === "Escape") setEditIndex(null); }} placeholder="พิมพ์ข้อความเฉลยของกล่องนี้" className="min-w-0 flex-1 rounded-md border border-slate-200 px-2 py-1 text-sm" /><button type="button" onClick={commitEdit} className="rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white">ตกลง</button><button type="button" onClick={() => removeGroundTruth(editIndex)} className="rounded-md border border-red-200 p-1.5 text-red-600 hover:bg-red-50" aria-label="ลบกล่องนี้"><Trash2 className="h-3.5 w-3.5" /></button></div>}
               <div className="max-h-56 space-y-1 overflow-y-auto">
-                {groundTruth.length === 0 && <p className="text-sm text-slate-400">ไม่มีกล่องเฉลย — เลือกเอกสารจาก Dataset หรือรัน OCR เพื่อดึงกล่องจากเอกสาร</p>}
+                {groundTruth.length === 0 && <p className="text-sm text-slate-400">ไม่มีกล่องเฉลย — อัปโหลดเอกสารเพื่อดึงกล่องจากกรอบที่ตรวจจับได้</p>}
                 {groundTruth.map((item, i) => <button type="button" key={i} onClick={() => openEditor(i)} className={`flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-sm ${editIndex === i ? "border-amber-400 bg-white" : "border-transparent bg-white/60 hover:bg-white"}`}>
                   <span className="font-mono text-xs text-slate-400">{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate">{item.text || <span className="italic text-slate-400">ยังไม่มีข้อความเฉลย</span>}</span>
@@ -416,6 +367,8 @@ export default function Page() {
             <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
           </div>
         </section>}
+        </>}
+        <ResearchSummary />
       </div>
     </main>
   );
