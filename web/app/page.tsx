@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, ScanText, SlidersHorizontal, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Database, FileImage, FileText, Loader2, Minus, Plus, RotateCcw, ScanText, SlidersHorizontal, Upload } from "lucide-react";
 
 import { ResearchSummary } from "@/components/research-summary";
 
@@ -69,15 +69,30 @@ function parseCompareResult(value: unknown): CompareResult {
 const COLORS = { craft: "#2563eb", projection: "#16a34a" };
 
 function DocumentPreview({ data, showCraft, showProjection, showGroundTruth }: { data: CompareResult; showCraft: boolean; showProjection: boolean; showGroundTruth: boolean }) {
-  const stroke = Math.max(4, data.width / 350);
+  const [zoom, setZoom] = useState(1);
+  const stroke = Math.max(4, data.width / 350) / zoom;
+  const clamp = (value: number) => Math.min(5, Math.max(1, Number(value.toFixed(2))));
   return (
-    <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-      <img src={data.image} alt="เอกสารที่อัปโหลด" className="block max-h-[65vh] max-w-full object-contain" />
-      <svg viewBox={`0 0 ${data.width} ${data.height}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
-        {showGroundTruth && data.ground_truth.boxes.map(([x, y, w, h], i) => <rect key={`g-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke="#f59e0b" strokeWidth={stroke} strokeDasharray={`${stroke * 1.5} ${stroke * 1.5}`} />)}
-        {showCraft && data.craft.boxes.map(([x, y, w, h], i) => <rect key={`c-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.craft} strokeWidth={stroke} />)}
-        {showProjection && data.projection_adaptive.boxes.map(([x, y, w, h], i) => <rect key={`p-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.projection} strokeWidth={stroke} strokeDasharray={`${stroke * 3} ${stroke * 1.5}`} />)}
-      </svg>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-slate-500">ซูมได้ {zoom.toFixed(2)}× · ลากในภาพเพื่อเลื่อนดู</span>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => setZoom((value) => clamp(value - 0.25))} disabled={zoom <= 1} className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="ซูมออก"><Minus className="h-4 w-4" /></button>
+          <span className="w-14 text-center text-sm font-medium tabular-nums">{Math.round(zoom * 100)}%</span>
+          <button type="button" onClick={() => setZoom((value) => clamp(value + 0.25))} disabled={zoom >= 5} className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="ซูมเข้า"><Plus className="h-4 w-4" /></button>
+          <button type="button" onClick={() => setZoom(1)} disabled={zoom === 1} className="ml-1 rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50 disabled:opacity-40" aria-label="รีเซ็ตการซูม"><RotateCcw className="h-4 w-4" /></button>
+        </div>
+      </div>
+      <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-slate-100">
+        <div className="relative w-fit" style={{ width: `${zoom * 100}%` }}>
+          <img src={data.image} alt="เอกสารที่อัปโหลด" className="block w-full" />
+          <svg viewBox={`0 0 ${data.width} ${data.height}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+            {showGroundTruth && data.ground_truth.boxes.map(([x, y, w, h], i) => <rect key={`g-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke="#f59e0b" strokeWidth={stroke} strokeDasharray={`${stroke * 1.5} ${stroke * 1.5}`} />)}
+            {showCraft && data.craft.boxes.map(([x, y, w, h], i) => <rect key={`c-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.craft} strokeWidth={stroke} />)}
+            {showProjection && data.projection_adaptive.boxes.map(([x, y, w, h], i) => <rect key={`p-${i}`} x={x} y={y} width={w} height={h} fill="none" stroke={COLORS.projection} strokeWidth={stroke} strokeDasharray={`${stroke * 3} ${stroke * 1.5}`} />)}
+          </svg>
+        </div>
+      </div>
     </div>
   );
 }
@@ -221,7 +236,7 @@ export default function Page() {
           <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_180px_auto] lg:items-end">
             {source === "dataset" ? <label className="space-y-1.5 text-xs font-medium text-slate-500">เลือกเอกสารจาก Dataset ({datasetItems.length} ไฟล์)<select className="mt-1 block h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={datasetSelection} onChange={(event) => { setDatasetSelection(event.target.value); setResult(null); }}><optgroup label="Testing">{datasetItems.filter((item) => item.split === "test").map((item) => <option key={`test:${item.id}`} value={`test:${item.id}`}>test · {item.id} · {item.annotation_count} กล่องเฉลย</option>)}</optgroup><optgroup label="Training">{datasetItems.filter((item) => item.split === "train").map((item) => <option key={`train:${item.id}`} value={`train:${item.id}`}>train · {item.id} · {item.annotation_count} กล่องเฉลย</option>)}</optgroup></select></label> : <div className="space-y-1.5"><label htmlFor="document-file" className="text-xs font-medium text-slate-500">เลือกรูปเอกสารหรือ PDF</label><div className="flex h-11 min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3"><input id="document-file" className="sr-only" type="file" accept="image/*,.pdf,application/pdf" onChange={(event) => void selectFile(event.target.files?.[0] ?? null)} /><label htmlFor="document-file" className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium hover:bg-slate-200"><Upload className="h-4 w-4" />เลือกรูปหรือ PDF</label><span className="min-w-0 truncate text-sm text-slate-500">{file?.name ?? "ยังไม่ได้เลือกไฟล์"}</span></div></div>}
             {source === "manual" && file?.name.toLowerCase().endsWith(".pdf") && <label className="space-y-1.5 text-xs font-medium text-slate-500">หน้า PDF<select className="mt-1 block h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800" value={pageIndex} onChange={(event) => { setPageIndex(Number(event.target.value)); setResult(null); }} disabled={pageCount < 2}>{Array.from({ length: pageCount }, (_, index) => <option key={index} value={index}>หน้า {index + 1} จาก {pageCount}</option>)}</select></label>}
-            <button onClick={compare} disabled={busy || (source === "manual" ? !file : !selectedDataset)} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}เปรียบเทียบกรอบและ OCR</button>
+            <button onClick={compare} disabled={busy || (source === "manual" ? !file : !selectedDataset)} className="inline-flex h-11 min-w-max items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileImage className="h-4 w-4" />}Start OCR</button>
           </div>
           <details className="mt-3 rounded-lg border border-slate-200">
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-sm font-medium text-slate-700"><SlidersHorizontal className="h-4 w-4" />ตัวเลือกขั้นสูง</summary>
@@ -233,14 +248,16 @@ export default function Page() {
         {error && <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><pre className="whitespace-pre-wrap">{error}</pre></div>}
         {!result && !busy && <div className="flex min-h-48 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white text-center text-slate-400"><FileText className="h-9 w-9" /><p>{source === "dataset" ? "เลือกเอกสารจาก Dataset แล้วกดเปรียบเทียบ" : "อัปโหลดรูปหรือ PDF เพื่อเริ่มเปรียบเทียบ"}</p></div>}
         {busy && <div className="flex items-center gap-3 rounded-xl border border-blue-100 bg-blue-50 p-3 text-sm text-blue-800"><Loader2 className="h-4 w-4 animate-spin" />{progress || "กำลังตรวจจับกรอบข้อความ…"}</div>}
-        {result && <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px · ปรับภาพให้พอดีกับพื้นที่แสดงผล</p></div><div className="flex flex-wrap gap-3 text-sm">{result.ground_truth.boxes.length > 0 && <label className="flex items-center gap-2"><input type="checkbox" checked={showGroundTruth} onChange={(event) => setShowGroundTruth(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />กรอบเฉลย ({result.ground_truth.boxes.length})</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
+        {result && <section className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:sticky lg:top-4">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">กรอบข้อความบนเอกสาร</h2><p className="text-xs text-slate-500">{result.name} · {result.width.toLocaleString()} × {result.height.toLocaleString()} px</p></div><div className="flex flex-wrap gap-3 text-sm">{result.ground_truth.boxes.length > 0 && <label className="flex items-center gap-2"><input type="checkbox" checked={showGroundTruth} onChange={(event) => setShowGroundTruth(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />กรอบเฉลย ({result.ground_truth.boxes.length})</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={showCraft} onChange={(event) => setShowCraft(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm" style={{ background: COLORS.craft }} />CRAFT ({result.craft.boxes.length})</label><label className="flex items-center gap-2"><input type="checkbox" checked={showProjection} onChange={(event) => setShowProjection(event.target.checked)} /><span className="h-2.5 w-2.5 rounded-sm bg-green-600" />Projection + Adaptive ({result.projection_adaptive.boxes.length})</label></div></div>
             <DocumentPreview data={result} showCraft={showCraft} showProjection={showProjection} showGroundTruth={showGroundTruth} />
-          </section>
-          <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} busy={busy} />
-          <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
-        </>}
+          </div>
+          <div className="space-y-4">
+            <MethodResults detector={result.craft} title="CRAFT" color={COLORS.craft} busy={busy} />
+            <MethodResults detector={result.projection_adaptive} title={`Projection + Adaptive (α=${alpha.toFixed(2)})`} color={COLORS.projection} busy={busy} />
+          </div>
+        </section>}
       </div>
     </main>
   );
